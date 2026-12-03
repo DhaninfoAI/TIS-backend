@@ -44,7 +44,7 @@
     "panic_hardware":    ["panic hardware"],
     "housekeeping":      ["housekeeping satisfactory"],
     "opinion_of_risk":   ["^opinion of risk"],
-    "narrative":         ["^narrative$", "^narrative \\("],
+    "narrative":         ["^narrative$", "^narrative \\(", "^overview narrative"],
     "uw_response":       ["underwriter concerns response", "list & respond to each"]
   }
 }

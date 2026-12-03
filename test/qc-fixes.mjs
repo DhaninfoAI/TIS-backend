@@ -37,6 +37,15 @@ await t('narrative: the filled box wins over an empty one on another form', () =
   const s = { forms: [form('General Form', [sec('Narrative', [fld('Narrative', '', 'longtext')])]), form('Hotel & Motel Form', [sec('Narrative', [fld('Narrative', 'The risk is a hotel.', 'longtext')])])] };
   assert.equal(narrativeText(s), 'The risk is a hotel.');
 });
+await t('narrative: a box titled "Overview Narrative/Remarks (…)" is the narrative, Opinion of Risk and U/W response are not', () => {
+  // form 2127 on 1168965 (2026-12-03): the box has no label, so the scraper gives it the section title
+  const title = 'Overview Narrative/Remarks (supporting the reported Opinion of Risk)';
+  const s = { forms: [form('General Form', [sec(title, [fld(title, 'The insured operates a strip mall.', 'longtext')]),
+    sec('Opinion of Risk', [fld('Opinion of Risk', 'Average', 'longtext')]),
+    sec('Special Underwriter Concerns Response', [fld('Special Underwriter Concerns Response', 'Roof is fine.', 'longtext')])])] };
+  assert.equal(narrativeText(s), 'The insured operates a strip mall.');
+  assert.equal(firstQ(s, 'opinion_of_risk').value, 'Average');
+});
 await t('pricing uses the added-up square footage (77,166 → Extra Large tier)', () => {
   const s = { order: { client: 'Seneca Insurance', location: '1 Main St, Everett, WA 98203', geo: { zip: '98203' }, orderForm: { requestType: 'Renewal', coverages: ['Monoline Property'] }, fees: { inspector: '0', client: '0' }, pricingNotes: {}, comments: '', pricing: {} },
     forms: [form('Seneca General-Property Only', [sec('Construction', [fld('3. Total square footage, excluding any unfinished basement area', '25,722sf - B1, 25,722sf-B2, 25,722sf-B3')])])] };
