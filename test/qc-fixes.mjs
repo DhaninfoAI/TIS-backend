@@ -150,5 +150,28 @@ await t('a filled-in Liability Hazards is left to the omit rule (it has the Appl
   assert.match(r[0].message, /not omitted: Products Liability\. Omit it\./);
 });
 
+console.log('aluminum wiring (2026-12-11)');
+// EZ's General Form Q26 says 'branch aluminum ("AL") wiring', which "aluminum wiring" never matched: the check only saw
+// Q27 (the follow-up, which may be N/A) and so never flagged Q26 left N/A on a 1965–1975 apartment building.
+const ALW = [{ id: 'general.aluminum_wiring_1965_1975', kind: 'code', severity: 'blocker', checklistItem: '3.4', message: 'Aluminum wiring questions must be answered.' }];
+const Q26 = '26. If built during during the years 1965-1975 and of residential construction (OTHERWISE, CHECK "N/A"), is risk free of any observed or reported branch aluminum ("AL") wiring (BE SURE TO ASK, even if none is observed)?';
+const Q27 = '27. If "No" to the above (OTHERWISE, CHECK "N/A"), has the branch aluminum wiring been upgraded, either by pigtailing, using special COALUM connectors or by replacing the original switches and receptacles with approved "CO/ALR" switches and receptacles?';
+const aptOrder = (year, q26, units = '68') => ({ order: { orderForm: { natureOfBusiness: 'Apartment complex' } }, forms: [form('General Form', [
+  sec('Building', [fld('9. Year built (IMPORTANT)?', year), fld('4. # of apartments?', units)]),
+  sec('Electrical', [fld(Q26, q26, 'choice', 'F2_26'), fld(Q27, 'N/A', 'choice', 'F2_27')])])] });
+await t('1970 apartments with Q26 ("aluminum (\\"AL\\") wiring") on N/A → flagged; Q27 on N/A is not', () => {
+  const r = runRules(aptOrder('1970', 'N/A'), ALW); assert.equal(r.length, 1);
+  assert.deepEqual(r[0].evidence.fields, ['F2_26']); assert.match(r[0].message, /^Built 1970: "26\. If built/);
+});
+await t('1970 apartments with Q26 blank → flagged', () => assert.equal(runRules(aptOrder('1970', ''), ALW).length, 1));
+await t('1970 apartments with Q26 answered → nothing', () => assert.equal(runRules(aptOrder('1970', 'Yes- no observed branch AL wiring  (describe how determined)'), ALW).length, 0));
+await t('1985 apartments with Q26 on N/A → nothing (outside 1965–1975)', () => assert.equal(runRules(aptOrder('1985', 'N/A'), ALW).length, 0));
+await t('the photo check treats Q26 as aluminum wiring, not any electrical problem', () => {
+  const panel = { description: 'Electrical panel in the basement', hazards: [{ hazardType: 'electrical', evidence: 'Open breaker slots, missing cover', severity: 'medium' }] };
+  const al = { description: 'Receptacle with the cover off', hazards: [{ hazardType: 'electrical', evidence: 'Aluminum branch wiring, not pigtailed', severity: 'medium' }] };
+  assert.equal(photoBacksClaim(Q26, [panel]), false);
+  assert.equal(photoBacksClaim(Q26, [al]), true);
+});
+
 console.log(`\n${n - failed} passed, ${failed} failed`);
 if (failed) process.exit(1);

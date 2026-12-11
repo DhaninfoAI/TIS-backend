@@ -36,7 +36,7 @@
     "iso_class":         ["^\\d+\\.\\s*construction type", "iso class"],
     "access_all":        ["was access provided to all required areas", "access to all (required )?areas"],
     "roof_condition":    ["roof (is )?free of", "roof\\(s\\) free of", "roof .*good condition", "downspouts"],
-    "aluminum_wiring":   ["branch aluminum wiring", "aluminum wiring"],
+    "aluminum_wiring":   ["aluminum\\b.{0,10}wiring"],
     "zinsco_stablok":    ["zinsco", "stab-?lok"],
     "sprinklered":       ["^\\d+\\.\\s*sprinkler protection", "100% sprinklered"],
     "sprinkler_inspection": ["sprinkler system with contracted inspection"],
