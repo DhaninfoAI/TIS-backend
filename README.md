@@ -61,6 +61,10 @@ everyone it removes the narrative rewrite and comment findings that older review
 | `HOST` | Address to listen on. `127.0.0.1` on a hosted server (only nginx can reach the app; the service file sets it). Default: all |
 | `EXTENSION_DIR` | Where the extension folder is, for the developer previews only (`/ext/…` harness, `/writer-test`). Default `../extension`; not needed on a hosted server |
 | `SEAT_IDLE_HOURS` | Hours without use before a computer's seat is freed (default 8; 0 = never) |
+| `RESEND_API_KEY` / `MAIL_FROM` | Email through Resend (`lib/mailer.mjs`). No key → no email. From: default `SmartFill <smartfill-support@boost-usa.com>` |
+| `LOW_PHOTO_ALERT` | "Running low on photos" email when fewer than this many photos are left this month (default 500; 0 = off). `lib/photo-alerts.mjs` |
+| `ALERT_EMAILS` | Boost team that gets the internal copy, comma-separated (default `paul@boost-usa.com,Joe.Drozda@boost-usa.com`; the first is the customer's contact) |
+| `DASHBOARD_URL` / `MAIL_LOGO_URL` | Link and logo in the emails (defaults: the hosted dashboard; `public/brand/boost-usa-logo.png` served at `/tis/brand/`) |
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD` | First admin, created at start-up when no admin exists (remove the password afterwards) |
 
 ## How a review runs
@@ -100,6 +104,8 @@ prompts/*.md            AI instructions (editable)
 rules/                  rules.json, form-registry.json, hazard_taxonomy.json, pricing.json (pricing guide V.10),
                         narrative-questions.json, narrative-examples.json, coverage-rules.json (global coverage rules v1.1)
 lib/snapshot.mjs        field lookup helpers (form registry questions, narrative, overlap)
+lib/mailer.mjs          outgoing email through Resend (RESEND_API_KEY)
+lib/photo-alerts.mjs    "running low on photos" email: when it is due, who gets it, the HTML
 lib/auth.mjs            accounts, organisations + licences, access/refresh tokens, seats, scrypt passwords
 lib/dashboard.mjs       dashboard figures: customer view and admin view (AI tokens, cost)
 scripts/create-user.mjs create an account on a running backend

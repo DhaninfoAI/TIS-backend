@@ -28,6 +28,8 @@ const { PLATFORMS } = await import('./lib/platforms.mjs');
 const { buildDashboard, buildOrderDetail } = await import('./lib/dashboard.mjs');
 const { PHOTO_PROMPT_V } = await import('./lib/ai-modules.mjs');
 const { sweepUnreviewedPhotos } = await import('./lib/photo-sweep.mjs');
+const { createMailer } = await import('./lib/mailer.mjs');
+const { createPhotoAlerts, DEFAULTS: ALERT_DEFAULTS } = await import('./lib/photo-alerts.mjs');
 
 const PORT = Number(process.env.PORT || 4010);
 // Hosted under a path prefix (nginx: https://dashboard.boost-usa.com/tis/… → this app). nginx may strip the prefix or
@@ -79,6 +81,11 @@ A.ensureDefaultOrg();
     A.updateOrg(DEFAULT_ORG, { platform: 'ez', brand: { name: 'TIS', logoLight: svg('tis-logo-navy.svg'), logoDark: svg('tis-logo-white.svg') } });
   } }
 { const r = A.bootstrapAdmin(process.env.ADMIN_EMAIL, process.env.ADMIN_PASSWORD); if (r) console.log('[auth]', r); }
+// "Running low on photos" email (lib/photo-alerts.mjs), sent through Resend when RESEND_API_KEY is set
+const mailer = createMailer();
+const photoAlerts = createPhotoAlerts({ A, state, save, mailer,
+  threshold: process.env.LOW_PHOTO_ALERT ?? ALERT_DEFAULTS.threshold, internal: process.env.ALERT_EMAILS || ALERT_DEFAULTS.internal,
+  dashboardUrl: process.env.DASHBOARD_URL || ALERT_DEFAULTS.dashboardUrl, logoUrl: process.env.MAIL_LOGO_URL || ALERT_DEFAULTS.logoUrl });
 const isAdmin = auth => auth?.role === 'admin';
 const orgOf = x => x?.orgId || DEFAULT_ORG;
 const mine = (auth, x) => isAdmin(auth) || orgOf(x) === auth?.orgId;
@@ -211,6 +218,7 @@ async function runAnalysis(aid, modules) {
   a.usage = llm.summarizeUsage(a.usageLog);
   a.status = 'done'; a.finishedAt = new Date().toISOString();
   save('analyses', aid);
+  if (modules.includes('photoReview')) photoAlerts.check(a.orgId || DEFAULT_ORG);   // photos used: email if fewer than 500 are left (once a month)
   emit(aid, 'analysis.completed', { analysisId: aid, summary: a.summary, usage: a.usage });
   for (const { res } of subscribers.get(aid) || []) res.end();
   subscribers.delete(aid);
@@ -514,6 +522,13 @@ route('POST', '/v1/devices/:id/sign-out', (req, res, p) => { const r = A.signOut
 route('GET', '/v1/admin/orgs', (req, res) => send(res, 200, { orgs: Object.values(state.orgs).map(A.publicOrg) }), ADMIN);
 route('GET', '/v1/platforms', (req, res) => send(res, 200, { platforms: Object.values(PLATFORMS) }), ADMIN);
 route('POST', '/v1/admin/orgs', async (req, res) => { const r = A.createOrg(await json(req)); r.error ? authErr(res, r.error) : send(res, 201, r); }, ADMIN);
+// The low-photos email as it would look for this organisation now (?audience=customer|internal), and whether it is due
+route('GET', '/v1/admin/orgs/:id/low-photo-email', (req, res, p) => {
+  if (!A.org(p.id)) return err(res, 404, 'NOT_FOUND', 'Organisation not found.');
+  const url = new URL(req.url, 'http://x'), st = photoAlerts.status(p.id), m = photoAlerts.emails(p.id, st)[url.searchParams.get('audience') === 'internal' ? 'internal' : 'customer'];
+  if (url.searchParams.get('format') === 'json') return send(res, 200, { ...st, threshold: photoAlerts.threshold, team: photoAlerts.team, emailEnabled: mailer.enabled, subject: m.subject, text: m.text });
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(m.html);
+}, ADMIN);
 route('PATCH', '/v1/admin/orgs/:id', async (req, res, p) => { const r = A.updateOrg(p.id, await json(req)); r.error ? authErr(res, r.error) : send(res, 200, r); }, ADMIN);
 route('GET', '/v1/admin/plans', (req, res) => send(res, 200, { plans: A.plans() }), ADMIN);
 route('PUT', '/v1/admin/plans', async (req, res) => { const r = A.setPlans((await json(req)).plans); r.error ? authErr(res, r.error) : send(res, 200, r); }, ADMIN);
