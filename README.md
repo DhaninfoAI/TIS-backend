@@ -106,6 +106,8 @@ rules/                  rules.json, form-registry.json, hazard_taxonomy.json, pr
 lib/snapshot.mjs        field lookup helpers (form registry questions, narrative, overlap)
 lib/mailer.mjs          outgoing email through Resend (RESEND_API_KEY)
 lib/photo-alerts.mjs    "running low on photos" email: when it is due, who gets it, the HTML
+lib/user-recs.mjs       recommendations a reviewer adds from a photo (viewer): checks, Recs-tab card, per order
+lib/rec-library.mjs     recommendation library per organisation (search in the viewer) + admin curation
 lib/auth.mjs            accounts, organisations + licences, access/refresh tokens, seats, scrypt passwords
 lib/dashboard.mjs       dashboard figures: customer view and admin view (AI tokens, cost)
 scripts/create-user.mjs create an account on a running backend
@@ -114,7 +116,7 @@ fixtures/               real captures of the 6 Boost AI orders (tests, eval and 
 data/photos/<order>/    photos uploaded by the extension (gitignored); unreviewed orders' folders removed after 24 h
 public/                 dashboard.html, API explorer (index.html), rules editor, harness chrome.* stub, writer test page
 scripts/eval.mjs        evaluation report → reports/ (gitignored, regenerate any time)
-test/                   e2e.mjs (API), auth.mjs (sign-in, licences, roles), ai.mjs (+ fake-openai.mjs), photo-claims.mjs, renames.mjs,
+test/                   e2e.mjs (API), auth.mjs (sign-in, licences, roles), ai.mjs (+ fake-openai.mjs), photo-claims.mjs, renames.mjs, user-recs.mjs, rec-library.mjs,
                         fixtures/ (synthetic Seneca order)
 ```
 
