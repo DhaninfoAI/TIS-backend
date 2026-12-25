@@ -171,7 +171,7 @@ $('btnLogout').onclick = async () => { await fetch(BASE + '/v1/auth/logout', { m
 
 // ---------------------------------------------------------------- app
 const admin = () => me?.user?.role === 'admin';
-const TABS = () => admin() ? [['overview', 'Overview'], ['orders', 'Orders'], ['ai', 'AI usage & cost'], ['customers', 'Customers & licences'], ['users', 'Users'], ['rules', 'AI rules'], ['library', 'Rec library']]
+const TABS = () => admin() ? [['overview', 'Overview'], ['orders', 'Orders'], ['ai', 'AI usage & cost'], ['customers', 'Customers & licences'], ['users', 'Users'], ['rules', 'AI rules']]
   : [['overview', 'Overview'], ['orders', 'Orders'], ['inspectors', 'Inspectors'], ['licence', 'Licence & team']];
 async function start() {
   $('signin').hidden = true; $('app').hidden = false;
@@ -197,7 +197,7 @@ async function load() {
   $('periodText').textContent = `${dd(data.period.from)} – ${dd(data.period.to)}`;
   render();
 }
-function render() { document.querySelector('.bar-filters').hidden = tab === 'rules' || tab === 'library'; $('view').innerHTML = ({ overview, orders, inspectors, licence, ai, customers, users, rules, library }[tab] || overview)(); bindTips(); }
+function render() { document.querySelector('.bar-filters').hidden = tab === 'rules'; $('view').innerHTML = ({ overview, orders, inspectors, licence, ai, customers, users, rules }[tab] || overview)(); bindTips(); }
 
 const tile = (k, v, s = '', tech) => `<div class="card tile${tech ? ' tech' : ''}"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${s}</div></div>`;
 function columnChart(points, key, label, valueFmt = fmt) {
@@ -480,82 +480,6 @@ function logText(c) {
   if (/^Seeded from/.test(c.note || '')) return 'Starting checks';
   return c.note || (c.changed || []).map(id => checkSentence(R.tree?.rules.find(r => r.id === id) || { message: id })).join('; ');
 }
-// ---------------------------------------------------------------- recommendation library (admins)
-// What reviewers see as suggestions while typing a recommendation in the photo viewer. Built from the organisation's
-// orders and the recommendations reviewers added; here admins hide entries, fix wording, mark Standard (shown first)
-// or add their own. Changes show the next time a reviewer opens the photo viewer.
-const L = { org: null, entries: null, q: '', show: 'all', editing: null, msg: '' };
-function library() { setTimeout(loadLibrary); return '<div id="libView"><div class="empty">Loading…</div></div>'; }
-async function loadLibrary(msg) {
-  const orgs = data?.orgs || []; if (!L.org || !orgs.some(o => o.orgId === L.org)) L.org = (orgs.find(o => o.orgId === 'tis') || orgs[0])?.orgId || 'tis';
-  if (msg !== undefined) L.msg = msg;
-  try { L.entries = (await api('GET', '/v1/admin/rec-library?org=' + encodeURIComponent(L.org))).entries; }
-  catch (e) { if ($('libView')) $('libView').innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
-  drawLibrary();
-}
-const libShown = () => { const ws = L.q.toLowerCase().split(/\s+/).filter(Boolean);
-  return (L.entries || []).filter(e => (L.show === 'all' ? !e.hidden : L.show === 'standard' ? e.standard && !e.hidden : L.show === 'yours' ? e.custom : e.hidden)
-    && ws.every(w => e.text.toLowerCase().includes(w))); };
-function drawLibrary() {
-  const el = $('libView'); if (!el || !L.entries) return;
-  const E = L.entries, n = k => E.filter(k).length, orgs = data?.orgs || [];
-  el.innerHTML = `
-    <p class="note" style="margin-top:0">Suggestions reviewers see while typing a recommendation in the photo viewer, built from this customer's orders
-      and the recommendations reviewers added. <b>Standard</b> entries are shown first. Hidden entries are never suggested. Changes show the next time a reviewer opens the photo viewer.</p>
-    <div class="form" style="margin-bottom:12px">
-      ${orgs.length > 1 ? `<label>Customer <select id="libOrg">${orgs.map(o => `<option value="${esc(o.orgId)}"${o.orgId === L.org ? ' selected' : ''}>${esc(o.name)}</option>`).join('')}</select></label>` : ''}
-      <label style="flex:1">Search <input id="libSearch" type="search" value="${esc(L.q)}" placeholder="e.g. extinguisher" style="width:100%"></label>
-      <div class="seg" role="radiogroup" aria-label="Show">${[['all', 'All', n(e => !e.hidden)], ['standard', 'Standard', n(e => e.standard && !e.hidden)], ['yours', 'Added here', n(e => e.custom)], ['hidden', 'Hidden', n(e => e.hidden)]]
-        .map(([k, l, c]) => `<button type="button" role="radio" data-l-show="${k}" aria-checked="${L.show === k}">${l} ${fmt(c)}</button>`).join('')}</div>
-    </div>
-    <form class="card" id="libAdd" style="margin-bottom:12px">
-      <div class="form"><label style="flex:1">Add a standard recommendation <textarea name="text" rows="2" style="width:100%" placeholder="e.g. Install illuminated exit signs above every exit door."></textarea></label><button class="primary" type="submit">Add</button></div>
-      ${L.msg ? `<p class="note ok">${esc(L.msg)}</p>` : ''}
-    </form>
-    <div class="card tbl-wrap"><table class="tbl"><thead><tr><th>Recommendation</th><th class="num">Orders</th><th>Clients</th><th></th></tr></thead><tbody id="libRows"></tbody></table></div>`;
-  drawLibRows();
-}
-function drawLibRows() {
-  const body = $('libRows'); if (!body) return;
-  const rows = libShown(), MAXR = 200;
-  body.innerHTML = rows.slice(0, MAXR).map(e => L.editing === e.id ? `<tr><td colspan="4">
-      <textarea id="libEditText" rows="3" style="width:100%">${esc(e.text)}</textarea>
-      <div class="form" style="margin-top:6px"><button class="primary sm" type="button" data-l-save="${esc(e.id)}">Save wording</button>
-        ${e.edited ? `<button class="ghost sm" type="button" data-l-orig="${esc(e.id)}">Use the original wording</button>` : ''}
-        <button class="ghost sm" type="button" data-l-cancel>Cancel</button></div>
-      ${e.edited && e.original ? `<p class="note">Original: ${esc(e.original)}</p>` : ''}</td></tr>`
-    : `<tr${e.hidden ? ' style="opacity:.55"' : ''}><td>${esc(e.text)}${e.standard ? ' <span class="pill green">Standard</span>' : ''}${e.custom ? ' <span class="pill">Added here</span>' : ''}${e.edited ? ' <span class="pill amber">Wording changed</span>' : ''}</td>
-      <td class="num">${e.custom ? '–' : fmt(e.uses)}</td><td class="small muted">${esc((e.clients || []).join(', '))}</td>
-      <td style="white-space:nowrap">
-        <button class="ghost sm" type="button" data-l-std="${esc(e.id)}">${e.standard ? 'Not standard' : 'Make standard'}</button>
-        <button class="ghost sm" type="button" data-l-edit="${esc(e.id)}">Edit</button>
-        ${e.custom ? `<button class="ghost sm" type="button" data-l-del="${esc(e.id)}">Delete</button>` : `<button class="ghost sm" type="button" data-l-hide="${esc(e.id)}">${e.hidden ? 'Show' : 'Hide'}</button>`}</td></tr>`).join('')
-    || `<tr><td colspan="4" class="muted">${L.q ? 'Nothing matches the search.' : 'Nothing here yet.'}</td></tr>`;
-  if (rows.length > MAXR) body.insertAdjacentHTML('beforeend', `<tr><td colspan="4" class="muted">Showing ${MAXR} of ${fmt(rows.length)}. Search to narrow it down.</td></tr>`);
-}
-$('view').addEventListener('input', e => { if (e.target.id === 'libSearch') { L.q = e.target.value; drawLibRows(); } });
-$('view').addEventListener('change', e => { if (e.target.id === 'libOrg') { L.org = e.target.value; L.editing = null; L.msg = ''; loadLibrary(); } });
-$('view').addEventListener('submit', async e => {
-  if (e.target.id !== 'libAdd') return; e.preventDefault();
-  const text = e.target.text.value.trim(); if (!text) return;
-  try { await api('POST', '/v1/admin/rec-library?org=' + encodeURIComponent(L.org), { text, standard: true }); await loadLibrary('Added as a standard recommendation.'); }
-  catch (err) { L.msg = ''; alertNote(err.message); }
-});
-const alertNote = m => { const f = $('libAdd'); f?.querySelector('.note')?.remove(); f?.insertAdjacentHTML('beforeend', `<p class="note bad">${esc(m)}</p>`); };
-$('view').addEventListener('click', async e => {
-  const b = e.target.closest('[data-l-show],[data-l-std],[data-l-hide],[data-l-edit],[data-l-save],[data-l-orig],[data-l-cancel],[data-l-del]'); if (!b || !$('libView')) return;
-  const d = b.dataset, find = id => L.entries.find(x => x.id === id), org = '?org=' + encodeURIComponent(L.org);
-  const patch = async (id, body, msg) => { b.disabled = true; try { await api('PATCH', `/v1/admin/rec-library/${encodeURIComponent(id)}${org}`, body); L.editing = null; await loadLibrary(msg); } catch (err) { b.disabled = false; alertNote(err.message); } };
-  if (d.lShow) { L.show = d.lShow; drawLibrary(); }
-  else if (d.lStd) await patch(d.lStd, { standard: !find(d.lStd)?.standard }, '');
-  else if (d.lHide) await patch(d.lHide, { hidden: !find(d.lHide)?.hidden }, find(d.lHide)?.hidden ? 'Shown again.' : 'Hidden: reviewers no longer see it.');
-  else if (d.lEdit) { L.editing = d.lEdit; drawLibRows(); $('libEditText')?.focus(); }
-  else if (d.lCancel !== undefined) { L.editing = null; drawLibRows(); }
-  else if (d.lSave) await patch(d.lSave, { text: $('libEditText').value }, 'Wording saved.');
-  else if (d.lOrig) await patch(d.lOrig, { text: null }, 'Back to the original wording.');
-  else if (d.lDel) { b.disabled = true; try { await api('DELETE', `/v1/admin/rec-library/${encodeURIComponent(d.lDel)}${org}`); await loadLibrary('Deleted.'); } catch (err) { b.disabled = false; alertNote(err.message); } }
-});
-
 function rules() { setTimeout(loadRules); return '<div id="rulesView"><div class="empty">Loading…</div></div>'; }
 async function loadRules() {
   try { R.tree = await api('GET', '/v1/rules/tree'); } catch (e) { if ($('rulesView')) $('rulesView').innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }

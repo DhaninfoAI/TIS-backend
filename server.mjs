@@ -31,7 +31,7 @@ const { sweepUnreviewedPhotos } = await import('./lib/photo-sweep.mjs');
 const { createMailer } = await import('./lib/mailer.mjs');
 const { createPhotoAlerts, DEFAULTS: ALERT_DEFAULTS } = await import('./lib/photo-alerts.mjs');
 const { cleanUserRec, userRecItem, userRecsFor } = await import('./lib/user-recs.mjs');
-const { buildLibrary, curate, addCustom } = await import('./lib/rec-library.mjs');
+const { loadLibrary } = await import('./lib/rec-library.mjs');
 
 const PORT = Number(process.env.PORT || 4010);
 // Hosted under a path prefix (nginx: https://dashboard.boost-usa.com/tis/… → this app). nginx may strip the prefix or
@@ -330,29 +330,9 @@ route('DELETE', '/v1/orders/:orderId/user-recs/:id', (req, res, p) => {
   delete state.userRecs[p.id]; save('userRecs', p.id);
   send(res, 200, { removed: p.id });
 });
-// Recommendation library (lib/rec-library.mjs): what the organisation's recommendations have said, for search-as-you-
-// type in the viewer. Customers get their own organisation's; admins pick one (?org=, default their own).
-const libOrg = (req) => { const o = new URL(req.url, 'http://x').searchParams.get('org'); return isAdmin(req.auth) && o ? o : orgOf(req.auth); };
-route('GET', '/v1/rec-library', (req, res) => {
-  const orgId = libOrg(req);
-  send(res, 200, { orgId, entries: buildLibrary(state, orgId, { defaultOrg: DEFAULT_ORG }).map(({ id, text, uses, clients, standard }) => ({ id, text, uses, clients, standard })) });
-});
-route('GET', '/v1/admin/rec-library', (req, res) => { const orgId = libOrg(req); send(res, 200, { orgId, entries: buildLibrary(state, orgId, { includeHidden: true, defaultOrg: DEFAULT_ORG }) }); }, ADMIN);
-route('POST', '/v1/admin/rec-library', async (req, res) => {
-  const orgId = libOrg(req); if (!A.org(orgId)) return err(res, 404, 'NOT_FOUND', 'Organisation not found.');
-  const r = addCustom(state, orgId, await json(req)); if (r.error) return authErr(res, r.error);
-  save('recLibrary', r.key); send(res, 201, { id: r.id });
-}, ADMIN);
-route('PATCH', '/v1/admin/rec-library/:id', async (req, res, p) => {
-  const orgId = libOrg(req), ids = buildLibrary(state, orgId, { includeHidden: true, defaultOrg: DEFAULT_ORG }).map(e => e.id);
-  const r = curate(state, orgId, p.id, await json(req), ids); if (r.error) return authErr(res, r.error);
-  save('recLibrary', r.key); send(res, 200, { ok: true });
-}, ADMIN);
-route('DELETE', '/v1/admin/rec-library/:id', (req, res, p) => {   // only an admin's own entries; others are hidden instead
-  const key = `${libOrg(req)}:${p.id}`;
-  if (!state.recLibrary[key]?.custom) return err(res, 404, 'NOT_FOUND', 'Only entries added here can be deleted; hide the others.');
-  delete state.recLibrary[key]; save('recLibrary', key); send(res, 200, { removed: p.id });
-}, ADMIN);
+// Recommendation library: the fixed list in rules/recommendations.json, searched in the viewer. The same for every organisation.
+const recLibrary = loadLibrary().map(({ category, ...e }) => e);
+route('GET', '/v1/rec-library', (req, res) => send(res, 200, { entries: recLibrary }));
 route('GET', '/v1/orders/:orderId/snapshot', (req, res, p) => state.snapshots[p.orderId] && mine(req.auth, state.snapshots[p.orderId]) ? send(res, 200, state.snapshots[p.orderId]) : err(res, 404, 'NOT_FOUND', 'no snapshot'));
 
 route('POST', '/v1/orders/:orderId/photos', async (req, res, p) => {
