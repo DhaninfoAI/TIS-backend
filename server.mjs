@@ -30,6 +30,8 @@ const { PHOTO_PROMPT_V } = await import('./lib/ai-modules.mjs');
 const { sweepUnreviewedPhotos } = await import('./lib/photo-sweep.mjs');
 const { createMailer } = await import('./lib/mailer.mjs');
 const { createPhotoAlerts, DEFAULTS: ALERT_DEFAULTS } = await import('./lib/photo-alerts.mjs');
+const { cleanUserRec, userRecItem, userRecsFor } = await import('./lib/user-recs.mjs');
+const { loadLibrary } = await import('./lib/rec-library.mjs');
 
 const PORT = Number(process.env.PORT || 4010);
 // Hosted under a path prefix (nginx: https://dashboard.boost-usa.com/tis/… → this app). nginx may strip the prefix or
@@ -121,6 +123,13 @@ function forClient(a, auth) {
     const mod = { ...m, items };
     if (!isAdmin(auth)) { delete mod.engine; if (mod.summary) { const { fallbackReason, ...s } = mod.summary; mod.summary = s; } delete mod.note; delete mod.error; }
     out.modules[k] = mod;
+  }
+  // recommendations the reviewer added from a photo (viewer), kept per order: shown on the Recs tab of every review
+  const added = auth ? userRecsFor(state, a.orderId, r => mine(auth, r)) : [];
+  if (added.length) {
+    const snap = state.snapshots[a.orderId]?.snapshot;
+    const rm = out.modules.recommendations || { status: 'done', items: [] };
+    out.modules.recommendations = { ...rm, items: [...(rm.items || []), ...added.map(r => userRecItem(r, snap))] };
   }
   if (!isAdmin(auth)) { for (const f of ['usage', 'usageLog', 'models', 'engine', 'pipelineVersion', 'rulesVersion', 'autonomy']) delete out[f]; if (out.summary) { const { score, ...s } = out.summary; out.summary = s; } }
   return out;
@@ -301,6 +310,29 @@ route('GET', '/v1/orders/:orderId/photo-allowance', (req, res, p) => {
   const s = state.snapshots[p.orderId]; if (s && !mine(req.auth, s)) return err(res, 404, 'NOT_FOUND', 'no snapshot');
   send(res, 200, photoAllowance(req.auth, p.orderId, s?.snapshot));
 });
+// Recommendations the reviewer adds from a photo (lib/user-recs.mjs). Kept per order, not per review.
+route('GET', '/v1/orders/:orderId/user-recs', (req, res, p) => {
+  const snap = state.snapshots[p.orderId]?.snapshot;
+  send(res, 200, { items: userRecsFor(state, p.orderId, r => mine(req.auth, r)).map(r => userRecItem(r, snap)) });
+});
+route('POST', '/v1/orders/:orderId/user-recs', async (req, res, p) => {
+  const s = state.snapshots[p.orderId];
+  if (!s || !mine(req.auth, s)) return err(res, 404, 'NOT_FOUND', 'Open the order in EZ first, so SmartFill has read it.');
+  const c = cleanUserRec(await json(req), s.snapshot); if (c.error) return err(res, 400, c.error.code, c.error.message);
+  const id = 'ur_' + randomUUID().slice(0, 8);
+  state.userRecs[id] = { id, orderId: String(p.orderId), ...c.rec, orgId: req.auth.orgId || DEFAULT_ORG, userId: req.auth.userId || null, createdAt: new Date().toISOString() };
+  save('userRecs', id);
+  send(res, 201, { item: userRecItem(state.userRecs[id], s.snapshot) });
+});
+route('DELETE', '/v1/orders/:orderId/user-recs/:id', (req, res, p) => {
+  const r = state.userRecs[p.id];
+  if (!r || String(r.orderId) !== String(p.orderId) || !mine(req.auth, r)) return err(res, 404, 'NOT_FOUND', 'recommendation not found');
+  delete state.userRecs[p.id]; save('userRecs', p.id);
+  send(res, 200, { removed: p.id });
+});
+// Recommendation library: the fixed list in rules/recommendations.json, searched in the viewer. The same for every organisation.
+const recLibrary = loadLibrary().map(({ category, ...e }) => e);
+route('GET', '/v1/rec-library', (req, res) => send(res, 200, { entries: recLibrary }));
 route('GET', '/v1/orders/:orderId/snapshot', (req, res, p) => state.snapshots[p.orderId] && mine(req.auth, state.snapshots[p.orderId]) ? send(res, 200, state.snapshots[p.orderId]) : err(res, 404, 'NOT_FOUND', 'no snapshot'));
 
 route('POST', '/v1/orders/:orderId/photos', async (req, res, p) => {

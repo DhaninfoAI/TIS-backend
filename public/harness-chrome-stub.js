@@ -14,6 +14,8 @@
   // simulate the EZ tab moving to another page: __harnessNavigate({ page: 'images', orderId: 1166305 })
   window.__harnessNavigate = det => { window.__harnessDet = det; updated.forEach(f => f(1, { status: 'complete' })); };
   const emit = m => listeners.forEach(f => f(m, {}));
+  // panel and viewer are separate tabs here: messages meant for the other page (viewer → panel) go over a channel
+  const bc = new BroadcastChannel('smartfill-harness'); bc.onmessage = e => emit(e.data);
   let config = { apiBase: location.origin, token: SIGNED_OUT ? '' : 'dev-token' };
   const bearer = () => auth?.accessToken || config.token;
   const api = async (method, path, body) => {
@@ -82,17 +84,22 @@
     HIGHLIGHT: async m => ({ onPage: PRESENT ? m.items.length : 0 }),
     CLEAR_HIGHLIGHT: async () => ({ ok: true }),
     SHOW_PHOTOS: async () => { throw new Error('harness: no EZ page'); },
+    USER_REC_ADDED: async m => { bc.postMessage(m); return null; },
+    VIEWER_SHOW: async m => { bc.postMessage(m); return null; },
   };
   window.chrome = {
     runtime: { lastError: null, onMessage: { addListener: f => listeners.push(f) },
       getManifest: () => ({ version: '1.0.7' }), getURL: p => location.origin + '/ext/' + p,
-      sendMessage(msg, cb) { window.__harnessLog.push(msg); const h = handlers[msg.type]; (h ? h(msg) : Promise.reject(new Error('harness: unhandled ' + msg.type))).then(d => cb?.({ ok: true, data: d }), e => cb?.({ ok: false, error: e.message, code: e.code })); } },
+      sendMessage(msg, cb) { window.__harnessLog.push(msg); const h = handlers[msg.type]; const pr = h ? h(msg) : Promise.reject(new Error('harness: unhandled ' + msg.type));
+        if (cb) { pr.then(d => cb({ ok: true, data: d }), e => cb({ ok: false, error: e.message, code: e.code })); return; }
+        return pr; } },   // no callback: a promise, like chrome.runtime.sendMessage
+    sidePanel: { open: async () => {} },
     tabs: { query: async () => [{ id: 1, url: NOT_EZ ? 'chrome://newtab/' : 'https://server-ezsm.ezsurveyform.com/cgi-bin/current/aa.cgi?g=3&orderid=' + ORDER }],
       update: async (id, o) => console.log('[harness] tabs.update', o.url),
       get: async id => ({ id, index: 0 }), create: async o => { window.__harnessCreated = o.url; return { id: 2 }; }, onActivated: { addListener() {} }, onUpdated: { addListener: f => updated.push(f) } },
     // the viewer window opens as a normal tab in the harness (with harness=1 so it gets this stub too)
     windows: { create: async o => { window.__harnessViewer = o; window.open(o.url.replace('?', '?harness=1&'), '_blank'); return { id: 3 }; }, update: async () => ({}) },
-    storage: { session: { get: async k => ({ [k]: session[k] }), set: async o => Object.assign(session, o) },
+    storage: { session: { get: async k => (Array.isArray(k) ? Object.fromEntries(k.map(x => [x, session[x]])) : { [k]: session[k] }), set: async o => Object.assign(session, o), remove: async k => { for (const x of [].concat(k)) delete session[x]; } },
       local: { get: async k => { try { return { [k]: JSON.parse(localStorage.getItem('h_' + k)) }; } catch { return {}; } }, set: async o => { for (const [k, v] of Object.entries(o)) try { localStorage.setItem('h_' + k, JSON.stringify(v)); } catch {} } } },
   };
 })();

@@ -102,10 +102,13 @@ lib/fees.mjs            client fee + inspector pay from TIS's pricing guide (rul
 lib/narrative.mjs       narrative question set, coverage rules, example picking (rules/narrative-*.json, coverage-rules.json)
 prompts/*.md            AI instructions (editable)
 rules/                  rules.json, form-registry.json, hazard_taxonomy.json, pricing.json (pricing guide V.10),
-                        narrative-questions.json, narrative-examples.json, coverage-rules.json (global coverage rules v1.1)
+                        narrative-questions.json, narrative-examples.json, coverage-rules.json (global coverage rules v1.1),
+                        recommendations.json (standard recommendations offered in the viewer)
 lib/snapshot.mjs        field lookup helpers (form registry questions, narrative, overlap)
 lib/mailer.mjs          outgoing email through Resend (RESEND_API_KEY)
 lib/photo-alerts.mjs    "running low on photos" email: when it is due, who gets it, the HTML
+lib/user-recs.mjs       recommendations a reviewer adds from a photo (viewer): checks, Recs-tab card, per order
+lib/rec-library.mjs     loads the fixed list of standard recommendations (rules/recommendations.json) for the viewer's search
 lib/auth.mjs            accounts, organisations + licences, access/refresh tokens, seats, scrypt passwords
 lib/dashboard.mjs       dashboard figures: customer view and admin view (AI tokens, cost)
 scripts/create-user.mjs create an account on a running backend
@@ -114,7 +117,7 @@ fixtures/               real captures of the 6 Boost AI orders (tests, eval and 
 data/photos/<order>/    photos uploaded by the extension (gitignored); unreviewed orders' folders removed after 24 h
 public/                 dashboard.html, API explorer (index.html), rules editor, harness chrome.* stub, writer test page
 scripts/eval.mjs        evaluation report → reports/ (gitignored, regenerate any time)
-test/                   e2e.mjs (API), auth.mjs (sign-in, licences, roles), ai.mjs (+ fake-openai.mjs), photo-claims.mjs, renames.mjs,
+test/                   e2e.mjs (API), auth.mjs (sign-in, licences, roles), ai.mjs (+ fake-openai.mjs), photo-claims.mjs, renames.mjs, user-recs.mjs, rec-library.mjs,
                         fixtures/ (synthetic Seneca order)
 ```
 
