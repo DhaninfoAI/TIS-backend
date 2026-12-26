@@ -98,6 +98,12 @@
       "message": "Section included that the coverage says to omit (pool, professional/auto liability, crime)."
     },
     {
+      "id": "form.unanswered_questions",
+      "kind": "code",
+      "severity": "warning",
+      "message": "Questions with no box ticked, and sections left empty that should be filled in or omitted."
+    },
+    {
       "id": "order.photos_required",
       "kind": "code",
       "severity": "blocker",
