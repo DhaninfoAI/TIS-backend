@@ -1,4 +1,4 @@
-// Low-photos email (lib/photo-alerts.mjs + lib/mailer.mjs): when it is due, who gets it, once a month, what it says.
+// Low-photos email (lib/photo-alerts.mjs + lib/mailer.mjs): when it is due, who gets it, once per plan period, what it says.
 // No real email: a fake mailer / fake fetch. The last check starts the server on a temp file store for the preview route.
 //   node test/photo-alerts.mjs
 import assert from 'node:assert/strict';
@@ -13,10 +13,10 @@ let pass = 0, fail = 0;
 const t = async (name, fn) => { try { await fn(); pass++; console.log('  ok  ', name); } catch (e) { fail++; console.log('  FAIL', name, '\n       ', e.message); } };
 
 function setup({ cap = 5000, used = 0, users = [], now = new Date('2026-12-16T12:00:00Z'), mailerOk = true, failSend = false } = {}) {
-  const state = { orgs: { tis: { orgId: 'tis', name: 'Technical Insurance Services', status: 'active', brand: { name: 'TIS' }, licence: { plan: 'starter', imagesPerMonth: cap } } },
+  const state = { orgs: { tis: { orgId: 'tis', name: 'Technical Insurance Services', status: 'active', brand: { name: 'TIS' }, licence: { plan: 'starter', photos: cap } } },
     users: Object.fromEntries(users.map((u, i) => [`u${i}`, { userId: `u${i}`, orgId: 'tis', role: 'customer', status: 'active', ...u }])) };
   const counter = { used };
-  const A = { org: id => state.orgs[id] || null, imagesThisMonth: () => counter.used, planById: id => ({ starter: { id: 'starter', name: 'Starter' } }[id] || null) };
+  const A = { org: id => state.orgs[id] || null, photosUsed: () => counter.used, planById: id => ({ starter: { id: 'starter', name: 'Starter' } }[id] || null) };
   const sent = [], saves = [];
   const mailer = { enabled: mailerOk, async send(m) { if (failSend) throw new Error('Resend 403: domain not verified'); sent.push(m); return { id: 'm' + sent.length }; } };
   const alerts = createPhotoAlerts({ A, state, save: (c, id) => saves.push(`${c}:${id}`), mailer, now: () => now, log: { log() {}, error() {} } });
@@ -40,21 +40,22 @@ await t('499 left: customer email + separate internal email to Paul and Joe', as
   assert.ok(!s.sent[0].html.includes('paul@boost-usa.com') || /mailto:paul@boost-usa\.com/.test(s.sent[0].html));   // only as the contact
   assert.ok(!/drozda/i.test(s.sent[0].html + s.sent[0].text) && !s.sent[0].to.some(x => /drozda/i.test(x)), 'Joe is only on the internal email');
 });
-await t('sent once a month: the next review does not send again', async () => {
+await t('sent once per plan period: the next review does not send again', async () => {
   const s = setup({ cap: 5000, used: 4600, users: [customer] });
   await s.alerts.check('tis'); s.counter.used = 4900; const r = await s.alerts.check('tis');
-  assert.equal(r.sent, false); assert.equal(r.reason, 'already sent this month'); assert.equal(s.sent.length, 2);
+  assert.equal(r.sent, false); assert.equal(r.reason, 'already sent for this plan'); assert.equal(s.sent.length, 2);
 });
 await t('two reviews finishing together send only one alert', async () => {
   const s = setup({ cap: 5000, used: 4600, users: [customer] });
   await Promise.all([s.alerts.check('tis'), s.alerts.check('tis')]); assert.equal(s.sent.length, 2);
 });
-await t('new month, a photo-count reset or a new allowance arms it again', async () => {
+await t('a renewal, a photo-count reset or a new total arms it again; a new month does not', async () => {
   const s = setup({ cap: 5000, used: 4600, users: [customer] }); await s.alerts.check('tis');
   s.state.orgs.tis.licence.usageResetAt = '2026-12-16T13:00:00Z'; assert.equal(s.alerts.status('tis').due, true);
-  delete s.state.orgs.tis.licence.usageResetAt; s.state.orgs.tis.licence.imagesPerMonth = 4800; assert.equal(s.alerts.status('tis').due, true);
+  delete s.state.orgs.tis.licence.usageResetAt; s.state.orgs.tis.licence.photos = 4800; assert.equal(s.alerts.status('tis').due, true);
   const later = setup({ cap: 5000, used: 4600, users: [customer], now: new Date('2027-01-20T00:00:00Z') });
-  later.state.orgs.tis.alerts = { lowPhotos: { key: '2026-12||5000' } }; assert.equal(later.alerts.status('tis').due, true);
+  later.state.orgs.tis.alerts = { lowPhotos: { key: '||5000' } }; assert.equal(later.alerts.status('tis').due, false);
+  later.state.orgs.tis.licence.startsAt = '2027-01-19T15:00:00Z'; assert.equal(later.alerts.status('tis').due, true);
 });
 await t('only active customer users of that organisation get it', async () => {
   const s = setup({ cap: 5000, used: 4800, users: [customer, { email: 'old@tis.com', status: 'disabled' }, { email: 'admin@boost-usa.com', role: 'admin' }, { email: 'x@other.com', orgId: 'other' }] });
@@ -79,16 +80,16 @@ await t('suspended, no allowance or LOW_PHOTO_ALERT=0: never sent', async () => 
 });
 await t('customer email: no internals, plain words, escaped names', async () => {
   const m = lowPhotoEmail({ audience: 'customer', orgName: 'A & <B>', planName: 'Starter', cap: 5000, used: 4620 });
-  assert.match(m.html, /380<\/div>/); assert.match(m.html, /photos left of 5,000 this month/); assert.match(m.html, /92% used/);
+  assert.match(m.html, /380<\/div>/); assert.match(m.html, /photos left of 5,000 in your plan/); assert.match(m.html, /92% used/);
   assert.match(m.html, /When it runs out, the AI can&#39;t review photos\.|When it runs out, the AI can't review photos\./);
   assert.match(m.html, /Photos used in current plan<\/td><td[^>]*>4,620 of 5,000/);
-  assert.match(m.html, /Need more photos this month\? Contact your administrator or write to <a href="mailto:paul@boost-usa\.com"/);
+  assert.match(m.html, /Need more photos\? Contact your administrator or write to <a href="mailto:paul@boost-usa\.com"/);
   const i = lowPhotoEmail({ audience: 'internal', orgName: 'TIS', planName: 'Starter', cap: 5000, used: 4620 });
   for (const x of [m.html, m.text, i.html, i.text]) assert.ok(!/resets?\b|January|Reply to this email/i.test(x), 'no reset date (custom plans don\'t reset)');
   assert.match(m.html, /A &amp; &lt;B&gt;/); assert.ok(!m.html.includes('<B>'));
   assert.ok(!/openai|gpt|token|cost|\$|model|engine|fallback/i.test(m.text), 'no internals in the customer text');
   assert.ok(!/[✓✗✅❌⚠]/.test(m.html), 'no tick/cross marks');
-  assert.match(m.text, /Photos left this month: 380 of 5,000/);
+  assert.match(m.text, /Photos left: 380 of 5,000/);
 });
 await t('mailer: posts to Resend with the From address, never leaks the key', async () => {
   const calls = []; const fetchImpl = async (url, o) => { calls.push({ url, o }); return { ok: true, json: async () => ({ id: 're_1' }) }; };

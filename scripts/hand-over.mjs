@@ -62,10 +62,11 @@ if (from) {
 let plan = null;
 if (planId) {
   const plans = state.meta.plans || DEFAULT_PLANS;
+  if (plans.some(p => p.photos === undefined)) { console.log('This store still has monthly photo plans. Start the updated server once (it converts them), stop it, then run this again.'); await store.close(); process.exit(1); }
   plan = plans.find(p => p.id === planId) || plans.find(p => p.name.toLowerCase() === planId.toLowerCase());
-  if (!plan) problems.push(`No plan "${planId}". Plans: ${plans.map(p => `${p.id} (${p.imagesPerMonth} photos, ${p.seats} seats)`).join(', ')}`);
-  else steps.push(`Organisation "${org.name || orgId}": plan ${org.licence?.plan || '-'} (${org.licence?.imagesPerMonth ?? '-'} photos, ${org.licence?.seats ?? '-'} seats)`
-    + ` → ${plan.id} (${plan.imagesPerMonth} photos, ${plan.seats} seats), this month's photo count reset. Expiry date kept: ${org.licence?.expiresAt || 'none'}.`);
+  if (!plan) problems.push(`No plan "${planId}". Plans: ${plans.map(p => `${p.id} (${p.photos} photos, ${p.seats} seats)`).join(', ')}`);
+  else steps.push(`Organisation "${org.name || orgId}": plan ${org.licence?.plan || '-'} (${org.licence?.photos ?? '-'} photos, ${org.licence?.seats ?? '-'} seats)`
+    + ` → ${plan.id} (${plan.photos} photos, ${plan.seats} seats), plan starts now with 0 photos used. Valid-until date kept: ${org.licence?.validUntil || 'none'}.`);
 }
 
 // 3. sessions
@@ -93,7 +94,7 @@ if (!apply) { await store.close(); process.exit(0); }
 
 const now = new Date().toISOString();
 if (user) { user.email = to; save('users', user.userId); }
-if (plan) { org.licence = { ...(org.licence || {}), plan: plan.id, imagesPerMonth: plan.imagesPerMonth, seats: plan.seats, usageResetAt: now }; save('orgs', orgId); }
+if (plan) { org.licence = { ...(org.licence || {}), plan: plan.id, photos: plan.photos, seats: plan.seats, startsAt: now, usageResetAt: null }; save('orgs', orgId); }
 if (signOutAll) for (const s of open) { s.revokedAt = now; s.revokedReason = 'hand-over'; save('sessions', s.sessionId); }
 if (deleteData) {
   for (const [c, ids] of Object.entries(doomed)) if (c !== 'photoFolders') for (const id of ids) { delete state[c][id]; save(c, id); }

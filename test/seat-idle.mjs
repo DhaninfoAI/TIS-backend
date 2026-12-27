@@ -9,7 +9,7 @@ const H = 3600e3, PW = 'Sample-pass-2026';   // test-only password, never stored
 const state = { users: {}, orgs: {}, sessions: {}, analyses: {}, photoInsights: {}, meta: {} };
 const A = createAuth({ state, save: () => {}, secret: 'idle-test', seatIdleHours: 8 });
 A.ensureDefaultOrg();
-A.createOrg({ name: 'Idle Co', licence: { seats: 2, expiresAt: '2099-01-01' } });
+A.createOrg({ name: 'Idle Co', licence: { seats: 2, validUntil: '2099-01-01' } });
 A.createUser({ email: 'op@idle.test', password: PW, orgId: 'idle-co' });
 const signIn = (dev, client = 'extension') => A.login({ email: 'op@idle.test', password: PW, client, deviceId: dev, deviceName: dev });
 
@@ -43,7 +43,7 @@ t('dashboard sign-ins are not affected and still use no seat', () => { assert.ok
 t('limit 0 = seats never free themselves', () => {
   const s2 = { users: {}, orgs: {}, sessions: {}, analyses: {}, photoInsights: {}, meta: {} };
   const B = createAuth({ state: s2, save: () => {}, secret: 'x', seatIdleHours: 0 }); B.ensureDefaultOrg();
-  B.createOrg({ name: 'Never Co', licence: { seats: 1, expiresAt: '2099-01-01' } }); B.createUser({ email: 'n@never.test', password: PW, orgId: 'never-co' });
+  B.createOrg({ name: 'Never Co', licence: { seats: 1, validUntil: '2099-01-01' } }); B.createUser({ email: 'n@never.test', password: PW, orgId: 'never-co' });
   B.login({ email: 'n@never.test', password: PW, client: 'extension', deviceId: 'x' }); clock += 100 * H;
   assert.equal(B.seatsUsed('never-co'), 1); assert.equal(B.seatIdleHours, 0);
 });

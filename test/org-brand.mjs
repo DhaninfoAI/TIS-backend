@@ -15,7 +15,7 @@ const t = (name, fn) => { try { fn(); pass++; console.log('  ✓', name); } catc
 
 console.log('organisation platform + brand');
 t('a new organisation defaults to the EZSurveyForm platform and no logo', () => {
-  const { org } = A.createOrg({ name: 'Plain Co', licence: { seats: 1, expiresAt: '2099-01-01' } });
+  const { org } = A.createOrg({ name: 'Plain Co', licence: { seats: 1, validUntil: '2099-01-01' } });
   assert.equal(org.platform, 'ez'); assert.deepEqual(org.brand, { name: 'Plain Co', logoLight: null, logoDark: null });
 });
 t('an unknown platform is refused', () => {
@@ -44,18 +44,24 @@ t('the brand name is cleaned', () => {
   assert.equal(A.publicOrg(A.org('plain-co')).brand.name, 'bPlain/b Co');
 });
 
-console.log('photos used this month: reset to 0');
+console.log('photos used in the plan: reset to 0');
 t('an admin reset sets the count to 0; later photos count again; plan edits keep the reset', () => {
   const at = h => new Date(Date.now() - h * 3600e3).toISOString();
   for (let i = 0; i < 5; i++) state.photoInsights['p' + i] = { orgId: 'plain-co', orderId: '1', imageId: 'a' + i, firstAt: at(1) };
-  assert.equal(A.imagesThisMonth('plain-co'), 5);
+  A.updateOrg('plain-co', { licence: { startsOn: at(48).slice(0, 10) } });   // the plan started before these photos
+  assert.equal(A.photosUsed('plain-co'), 5);
   A.updateOrg('plain-co', { resetPhotoCount: true });
-  assert.equal(A.imagesThisMonth('plain-co'), 0);
-  assert.equal(A.publicOrg(A.org('plain-co')).usage.imagesThisMonth, 0);
+  assert.equal(A.photosUsed('plain-co'), 0);
+  assert.equal(A.publicOrg(A.org('plain-co')).usage.photosUsed, 0);
   state.photoInsights.p9 = { orgId: 'plain-co', orderId: '2', imageId: 'b9', firstAt: new Date(Date.now() + 1000).toISOString() };
-  assert.equal(A.imagesThisMonth('plain-co'), 1);
+  assert.equal(A.photosUsed('plain-co'), 1);
   A.updateOrg('plain-co', { licence: { seats: 4 } });   // editing the licence keeps the reset point
-  assert.equal(A.imagesThisMonth('plain-co'), 1); assert.ok(A.org('plain-co').licence.usageResetAt);
+  assert.equal(A.photosUsed('plain-co'), 1); assert.ok(A.org('plain-co').licence.usageResetAt);
+});
+
+t('a customer without users but with review data is not deleted', () => {
+  A.createOrg({ name: 'Data Co' }); state.photoInsights.d1 = { orgId: 'data-co', orderId: '3', imageId: 'c1', firstAt: new Date().toISOString() };
+  assert.match(A.deleteOrg('data-co').error.message, /has orders or reviews/); assert.ok(A.org('data-co'));
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

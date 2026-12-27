@@ -134,6 +134,8 @@ const fmt = n => n == null ? '–' : Number(n).toLocaleString('en-US');
 const money = n => n == null ? '–' : '$' + Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: n < 1 ? 3 : 2 });
 const dt = d => d ? new Date(d).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '–';
 const dd = d => d ? new Date(d).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' }) : '–';
+/** A plan date ('YYYY-MM-DD'): the same day whatever the viewer's time zone. */
+const day = d => d ? dd(d + 'T12:00:00') : '–';
 const secs = s => s == null ? '–' : s < 90 ? `${s}s` : `${Math.round(s / 60)} min`;
 const ago = d => { if (!d) return '–'; const m = Math.round((Date.now() - Date.parse(d)) / 60e3); return m < 2 ? 'just now' : m < 60 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
 
@@ -314,18 +316,18 @@ function meter(used, total, label) {
   return `<div class="meter ${p >= 100 ? 'full' : p >= 80 ? 'warn' : ''}" role="img" aria-label="${used} of ${total} ${label}"><i style="width:${p}%"></i></div><div class="small">${fmt(used)} of ${fmt(total)} ${label}</div>`;
 }
 function licence() {
-  const L = data.licence || {}, left = L.expiresAt ? Math.ceil((Date.parse(L.expiresAt) - Date.now()) / 864e5) : null;
+  const L = data.licence || {}, left = L.daysLeft;
   return `<div class="grid tiles">
       <div class="card tile"><div class="k">Plan</div><div class="v" style="font-size:20px">${esc(L.plan || '–')}</div><div class="s">${esc(L.organisation || '')}</div></div>
       <div class="card tile"><div class="k">Seats in use (computers signed in)</div>${meter(L.seatsUsed || 0, L.seats, 'seats')}</div>
-      <div class="card tile"><div class="k">Photos this month</div>${meter(L.imagesThisMonth || 0, L.imagesPerMonth, 'photos')}<div class="s muted">${fmt(L.ordersThisMonth)} orders · resets on the 1st</div></div>
-      <div class="card tile"><div class="k">Valid until</div><div class="v" style="font-size:20px">${esc(dd(L.expiresAt))}</div><div class="s ${left != null && left < 15 ? 'bad' : ''}">${left != null ? `${left} days left` : 'No end date'}</div></div>
-    </div>
+      <div class="card tile"><div class="k">Photos used</div>${meter(L.photosUsed || 0, L.photos, 'photos')}<div class="s muted">${fmt(L.ordersInPlan)} order${L.ordersInPlan === 1 ? '' : 's'} since ${esc(day(L.startsOn))}</div></div>
+      <div class="card tile"><div class="k">Valid until</div><div class="v" style="font-size:20px">${esc(day(L.validUntil))}</div><div class="s ${left != null && left < 15 ? 'bad' : ''}">${L.ended ? 'Plan ended' : left == null ? 'No end date' : left === 0 ? 'Last day' : `${left} day${left === 1 ? '' : 's'} left`}</div></div>
+    </div>${L.ended ? '<p class="note bad">Your plan has ended, so new reviews are off. Past reviews stay available. Contact your SmartFill administrator to renew.</p>' : ''}
     <h2>Computers signed in</h2>${devicesTable(data.devices || [], false)}
     <p class="note">Each computer signed in to the SmartFill extension uses one seat; signing in to this dashboard does not.${idleNote(L.seatIdleHours)} If all seats are taken, sign out a computer that is no longer used and its seat is free at once. That computer is asked to sign in again the next time it is used.</p>
     <h2>Team</h2><div class="card tbl-wrap"><table class="tbl"><thead><tr><th>Name</th><th>Email</th><th>Status</th><th>Last sign-in</th></tr></thead><tbody>
       ${(data.team || []).map(u => `<tr><td>${esc(u.name)}</td><td>${esc(u.email)}</td><td>${u.status === 'active' ? '<span class="pill green">Active</span>' : '<span class="pill">Disabled</span>'}</td><td>${esc(dt(u.lastLoginAt))}</td></tr>`).join('') || '<tr><td colspan="4" class="empty">No team members yet</td></tr>'}
-    </tbody></table></div><p class="note">Your plan includes a fixed number of photos per month. A photo is counted the first time it is reviewed; re-running a review does not count it again. To change plan, add people or renew, contact your SmartFill administrator.</p>`;
+    </tbody></table></div><p class="note">Your plan includes a fixed number of photos to use up to its valid-until date. A photo is counted the first time it is reviewed; re-running a review does not count it again. To change plan, add people or renew, contact your SmartFill administrator.</p>`;
 }
 
 const idleNote = h => h ? ` A computer not used for ${h} hours frees its seat by itself and leaves this list; when it is used again it gets a seat back if one is free.` : '';
@@ -361,19 +363,19 @@ const platformOpts = sel => (data.platforms || []).map(p => `<option value="${es
 const asDataUrl = file => new Promise((ok, no) => { if (!file?.size) return ok(undefined); if (file.size > 110e3) return no(new Error('Please use a logo under 110 KB (PNG, JPEG, WebP or SVG).'));
   const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(new Error('Could not read that file.')); r.readAsDataURL(file); });
 function customers() {
-  const planOpts = sel => (data.plans || []).map(p => `<option value="${esc(p.id)}"${p.id === sel ? ' selected' : ''}>${esc(p.name)} · ${fmt(p.imagesPerMonth)} photos</option>`).join('');
-  return `<div class="card tbl-wrap"><table class="tbl"><thead><tr><th>Customer</th><th>Status</th><th>Plan</th><th class="num">Seats</th><th class="num">Photos this month</th><th class="num">Orders</th><th>Valid until</th><th class="num">AI cost this month</th><th></th></tr></thead><tbody>
-    ${data.orgs.map(o => { const L = o.licence || {}; return `<tr><td><span class="org-cell">${o.brand?.logoLight ? `<img class="org-logo logo-light" src="${esc(o.brand.logoLight)}" alt=""><img class="org-logo logo-dark" src="${esc(o.brand.logoDark || o.brand.logoLight)}" alt="">` : ''}<span><b>${esc(o.name)}</b><div class="muted small">${esc(o.orgId)} · ${esc(platformName(o.platform))}</div></span></span></td>
+  const planOpts = sel => (data.plans || []).map(p => `<option value="${esc(p.id)}"${p.id === sel ? ' selected' : ''}>${esc(p.name)} · ${fmt(p.photos)} photos</option>`).join('');
+  return `<div class="card tbl-wrap"><table class="tbl"><thead><tr><th>Customer</th><th>Status</th><th>Plan</th><th class="num">Seats</th><th class="num">Photos used</th><th class="num">Orders</th><th>Valid until</th><th class="num">AI cost this month</th><th></th></tr></thead><tbody>
+    ${data.orgs.filter(o => !o.internal).map(o => { const L = o.licence || {}; return `<tr><td><span class="org-cell">${o.brand?.logoLight ? `<img class="org-logo logo-light" src="${esc(o.brand.logoLight)}" alt=""><img class="org-logo logo-dark" src="${esc(o.brand.logoDark || o.brand.logoLight)}" alt="">` : ''}<span><b>${esc(o.name)}</b><div class="muted small">${esc(o.orgId)} · ${esc(platformName(o.platform))}</div></span></span></td>
       <td>${o.status === 'active' ? '<span class="pill green">Active</span>' : '<span class="pill red">Suspended</span>'}</td><td>${esc(L.planName || L.plan)}</td>
-      <td class="num">${fmt(o.usage.seatsUsed)} / ${L.seats ? fmt(L.seats) : '∞'}</td><td class="num">${fmt(o.usage.imagesThisMonth)} / ${L.imagesPerMonth ? fmt(L.imagesPerMonth) : '∞'}</td><td class="num">${fmt(o.usage.ordersThisMonth)}</td>
-      <td>${esc(dd(L.expiresAt))}</td><td class="num">${money(o.costThisMonth)}</td><td><button class="ghost sm" data-edit-org="${esc(o.orgId)}">Edit</button></td></tr>`; }).join('')}</tbody></table></div>
+      <td class="num">${fmt(o.usage.seatsUsed)} / ${L.seats ? fmt(L.seats) : '∞'}</td><td class="num">${fmt(o.usage.photosUsed)} / ${L.photos ? fmt(L.photos) : '∞'}</td><td class="num">${fmt(o.usage.ordersInPlan)}</td>
+      <td>${esc(day(L.validUntil))}${L.ended ? ' <span class="pill red">Ended</span>' : ''}</td><td class="num">${money(o.costThisMonth)}</td><td><button class="ghost sm" data-edit-org="${esc(o.orgId)}">Edit</button></td></tr>`; }).join('')}</tbody></table></div>
     <div id="orgEditor"></div>
     <h2>New customer</h2><form class="card form" id="newOrg"><label>Name <input name="name" required></label><label>Platform <select name="platform">${platformOpts('ez')}</select></label><label>Plan <select name="plan">${planOpts('starter')}</select></label>
-      <label>Valid until <input name="expiresAt" type="date"></label><button class="primary" type="submit">Create</button><span class="note" id="newOrgMsg"></span></form>
-    <p class="note">Seats and photos per month come from the plan; change them for one customer with Edit. Platform = the web tool that customer works in; the extension picks it from their sign-in. Add their logo with Edit: their team sees it in the extension and on this dashboard after signing in.</p>
-    <h2>Plans</h2><form class="card" id="plans"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Plan</th><th class="num">Photos per month</th><th class="num">Seats</th><th>Price (for your reference)</th><th></th></tr></thead><tbody>
+      <label>Valid until <input name="validUntil" type="date"></label><button class="primary" type="submit">Create</button><span class="note" id="newOrgMsg"></span></form>
+    <p class="note">Seats and total photos come from the plan; change them for one customer with Edit. The photos last until the valid-until date (its whole day, US Eastern time); after it, new reviews are off but the team can still sign in and see past reviews. Without a date the plan never ends. Platform = the web tool that customer works in; the extension picks it from their sign-in. Add their logo with Edit: their team sees it in the extension and on this dashboard after signing in.</p>
+    <h2>Plans</h2><form class="card" id="plans"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Plan</th><th class="num">Photos included</th><th class="num">Seats</th><th>Price (for your reference)</th><th></th></tr></thead><tbody>
       ${(data.plans || []).map((p, i) => `<tr data-plan-row><td><input name="name" value="${esc(p.name)}" aria-label="Plan name"><input type="hidden" name="id" value="${esc(p.id)}"></td>
-        <td class="num"><input name="imagesPerMonth" type="number" min="0" value="${p.imagesPerMonth}" aria-label="Photos per month"></td><td class="num"><input name="seats" type="number" min="0" value="${p.seats}" aria-label="Seats"></td>
+        <td class="num"><input name="photos" type="number" min="0" value="${p.photos}" aria-label="Photos included"></td><td class="num"><input name="seats" type="number" min="0" value="${p.seats}" aria-label="Seats"></td>
         <td><input name="price" value="${esc(p.price || '')}" placeholder="e.g. $499 / month" aria-label="Price"></td><td><button class="ghost sm" type="button" data-del-plan="${i}">Remove</button></td></tr>`).join('')}
     </tbody></table></div><div class="form" style="margin-top:10px"><button class="ghost" type="button" id="addPlan">Add plan</button><button class="primary" type="submit">Save plans</button><span class="note"></span></div>
     <p class="note">Changing a plan here does not change customers already on it; pick the plan again in their Edit form to apply the new amounts.</p></form>`;
@@ -391,9 +393,9 @@ function users() {
     <h2>New user</h2><form class="card form" id="newUser"><label>Name <input name="name"></label><label>Email <input name="email" type="email" required></label>
       <label>Temporary password <input name="password" type="password" autocomplete="new-password" required></label>
       <label>Role <select name="role"><option value="customer">Customer</option><option value="admin">Admin</option></select></label>
-      <label>Customer <select name="orgId">${data.orgs.map(o => `<option value="${esc(o.orgId)}">${esc(o.name)}</option>`).join('')}</select></label>
+      <label>Customer <select name="orgId">${data.orgs.filter(o => !o.internal).map(o => `<option value="${esc(o.orgId)}">${esc(o.name)}</option>`).join('')}</select></label>
       <button class="primary" type="submit">Create</button><span class="note" id="newUserMsg"></span></form>
-    <p class="note">Passwords: at least 10 characters with letters and a number. Share them privately; the person can be given a new one here at any time.</p>`;
+    <p class="note">Admins always belong to Boost, whatever customer is picked. Passwords: at least 10 characters with letters and a number. Share them privately; the person can be given a new one here at any time.</p>`;
 }
 
 // admin actions (event delegation: the views are re-rendered)
@@ -401,19 +403,33 @@ const formData = f => Object.fromEntries(new FormData(f).entries());
 $('view').addEventListener('submit', async e => {
   e.preventDefault(); const f = e.target, d = formData(f), fid = f.getAttribute('id');   // not f.id: a field named "id" (plan rows) shadows it
   try {
-    if (fid === 'newOrg') { await api('POST', '/v1/admin/orgs', { name: d.name, platform: d.platform, licence: { plan: d.plan, expiresAt: d.expiresAt || null } }); await load(); }
+    if (fid === 'newOrg') { await api('POST', '/v1/admin/orgs', { name: d.name, platform: d.platform, licence: { plan: d.plan, validUntil: d.validUntil || null } }); await load(); }
     if (fid === 'plans') { const rows = [...f.querySelectorAll('[data-plan-row]')].map(r => Object.fromEntries([...r.querySelectorAll('input')].map(i => [i.name, i.value])));
       await api('PUT', '/v1/admin/plans', { plans: rows }); await load(); }
     if (fid === 'newUser') { await api('POST', '/v1/admin/users', d); await load(); }
     if (fid === 'editOrg') {
+      const rb = e.submitter?.matches('[data-renew]') ? e.submitter : null, renew = !!rb;
+      if (rb && !rb.dataset.sure) {   // first click asks, second click renews
+        rb.dataset.sure = '1'; rb.textContent = 'Click again to renew'; rb.classList.add('bad');
+        setTimeout(() => { if (rb.isConnected) { delete rb.dataset.sure; rb.textContent = 'Renew plan'; rb.classList.remove('bad'); } }, 4000); return;
+      }
       const brand = { name: d.brandName };
       if (f.removeLogo?.checked) Object.assign(brand, { logoLight: null, logoDark: null });
       else { const l = await asDataUrl(f.logoLight.files[0]), k = await asDataUrl(f.logoDark.files[0]); if (l) brand.logoLight = l; if (k) brand.logoDark = k; }
-      await api('PATCH', '/v1/admin/orgs/' + f.dataset.org, { status: d.status, platform: d.platform, brand, licence: { plan: d.plan, seats: d.seats, imagesPerMonth: d.imagesPerMonth, expiresAt: d.expiresAt || null } }); await load(); }
+      await api('PATCH', '/v1/admin/orgs/' + f.dataset.org, { status: d.status, platform: d.platform, brand, renew, licence: { plan: d.plan, seats: d.seats, photos: d.photos, startsOn: d.startsOn, validUntil: d.validUntil || null } }); await load(); }
     if (fid === 'setPw') { await api('PATCH', '/v1/admin/users/' + f.dataset.user, { password: d.password }); $('pwEditor').innerHTML = '<p class="note ok">Password changed. That person was signed out everywhere.</p>'; }
-  } catch (err) { const m = f.querySelector('.note') || f; m.textContent = err.message; m.classList?.add('bad'); }
+  } catch (err) { const m = f.querySelector('.note[data-msg]') || f.querySelector('.note') || f; m.textContent = err.message; m.classList?.add('bad'); }
 });
-// Reset this month's photos used to 0 for one customer (click twice; no browser pop-ups). Photos already reviewed stay free.
+// Delete an empty customer (click twice). The server refuses one with users or reviews and says why.
+$('view').addEventListener('click', async e => {
+  const b = e.target.closest('[data-del-org]'); if (!b) return;
+  const off = () => { delete b.dataset.sure; b.disabled = false; b.textContent = 'Delete customer'; b.classList.remove('bad'); };
+  if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Click again to delete'; b.classList.add('bad'); setTimeout(() => { if (b.isConnected && !b.disabled) off(); }, 4000); return; }
+  b.disabled = true; b.textContent = 'Deleting…';
+  try { await api('DELETE', '/v1/admin/orgs/' + encodeURIComponent(b.dataset.delOrg)); await load(); }
+  catch (err) { off(); const m = b.form.querySelector('.note[data-msg]'); m.textContent = err.message; m.classList.add('bad'); }
+});
+// Reset the photos used in the current plan to 0 for one customer (click twice; no browser pop-ups). Photos already reviewed stay free.
 $('view').addEventListener('click', async e => {
   const b = e.target.closest('[data-reset-photos]'); if (!b) return;
   if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Click again to reset'; b.classList.add('bad'); setTimeout(() => { if (b.isConnected && !b.disabled) { delete b.dataset.sure; b.textContent = 'Reset photos used to 0'; b.classList.remove('bad'); } }, 4000); return; }
@@ -424,10 +440,10 @@ $('view').addEventListener('click', async e => {
 $('view').addEventListener('change', e => {   // picking a plan for a customer fills in that plan's photos + seats
   if (!e.target.matches('[data-plan-pick]')) return;
   const p = (data.plans || []).find(x => x.id === e.target.value), f = e.target.form; if (!p) return;
-  f.imagesPerMonth.value = p.imagesPerMonth; f.seats.value = p.seats;
+  f.photos.value = p.photos; f.seats.value = p.seats;
 });
 $('view').addEventListener('click', async e => {
-  if (e.target.id === 'addPlan') { e.target.closest('form').querySelector('tbody').insertAdjacentHTML('beforeend', `<tr data-plan-row><td><input name="name" placeholder="Plan name" aria-label="Plan name"><input type="hidden" name="id" value=""></td><td class="num"><input name="imagesPerMonth" type="number" min="0" value="1000" aria-label="Photos per month"></td><td class="num"><input name="seats" type="number" min="0" value="3" aria-label="Seats"></td><td><input name="price" placeholder="e.g. $499 / month" aria-label="Price"></td><td><button class="ghost sm" type="button" data-del-plan>Remove</button></td></tr>`); return; }
+  if (e.target.id === 'addPlan') { e.target.closest('form').querySelector('tbody').insertAdjacentHTML('beforeend', `<tr data-plan-row><td><input name="name" placeholder="Plan name" aria-label="Plan name"><input type="hidden" name="id" value=""></td><td class="num"><input name="photos" type="number" min="0" value="1000" aria-label="Photos included"></td><td class="num"><input name="seats" type="number" min="0" value="3" aria-label="Seats"></td><td><input name="price" placeholder="e.g. $499 / month" aria-label="Price"></td><td><button class="ghost sm" type="button" data-del-plan>Remove</button></td></tr>`); return; }
   if (e.target.matches('[data-del-plan]')) { e.target.closest('tr').remove(); return; }
   const dv = e.target.closest('[data-device]');
   if (dv) {   // first click asks, second click signs that computer out
@@ -440,16 +456,20 @@ $('view').addEventListener('click', async e => {
   if (eo) { const o = data.orgs.find(x => x.orgId === eo.dataset.editOrg), L = o.licence || {};
     $('orgEditor').innerHTML = `<h2>Edit ${esc(o.name)}</h2><form class="card form" id="editOrg" data-org="${esc(o.orgId)}"><label>Status <select name="status"><option value="active"${o.status === 'active' ? ' selected' : ''}>Active</option><option value="suspended"${o.status === 'suspended' ? ' selected' : ''}>Suspended</option></select></label>
       <label>Plan <select name="plan" data-plan-pick>${L.plan && !(data.plans || []).some(p => p.id === L.plan) ? `<option value="${esc(L.plan)}" selected>${esc(L.plan)} (not in the plan list)</option>` : ''}${(data.plans || []).map(p => `<option value="${esc(p.id)}"${p.id === L.plan ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
-      <label>Photos / month <input name="imagesPerMonth" type="number" min="0" value="${L.imagesPerMonth ?? 0}"></label><label>Seats <input name="seats" type="number" min="0" value="${L.seats ?? 0}"></label><label>Valid until <input name="expiresAt" type="date" value="${L.expiresAt ? L.expiresAt.slice(0, 10) : ''}"></label>
+      <label>Total photos <input name="photos" type="number" min="0" value="${L.photos ?? 0}"></label><label>Seats <input name="seats" type="number" min="0" value="${L.seats ?? 0}"></label><label>Start date <input name="startsOn" type="date" value="${esc(L.startsOn || '')}"></label><label>Valid until <input name="validUntil" type="date" value="${esc(L.validUntil || '')}"></label>
       <label>Platform <select name="platform">${platformOpts(o.platform)}</select></label>
-      <div class="reset-row"><span class="small">Photos used this month: <b>${fmt(o.usage?.imagesThisMonth ?? 0)}</b>${L.imagesPerMonth ? ` of ${fmt(L.imagesPerMonth)}` : ''}${L.usageResetAt && Date.parse(L.usageResetAt) >= Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1) ? ` <span class="muted">(counted since ${esc(dt(L.usageResetAt))})</span>` : ''}</span>
+      <div class="reset-row"><span class="small">Photos used in this plan: <b>${fmt(o.usage?.photosUsed ?? 0)}</b>${L.photos ? ` of ${fmt(L.photos)}` : ''}${L.usageResetAt ? ` <span class="muted">(counted since ${esc(dt(L.usageResetAt))})</span>` : ''}</span>
         <button class="ghost sm" type="button" data-reset-photos="${esc(o.orgId)}">Reset photos used to 0</button></div>
       <div class="brand-edit"><label>Name on their logo <input name="brandName" value="${esc(o.brand?.name || o.name)}" maxlength="80"></label>
         <div class="logo-prev">${o.brand?.logoLight ? `<span class="lp light"><img src="${esc(o.brand.logoLight)}" alt="Logo on light"></span><span class="lp dark"><img src="${esc(o.brand.logoDark || o.brand.logoLight)}" alt="Logo on dark"></span>` : '<span class="muted small">No logo yet: their team sees the SmartFill mark.</span>'}</div>
         <label>Logo for light theme <input name="logoLight" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml"></label>
         <label>Logo for dark theme (optional) <input name="logoDark" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml"></label>
         ${o.brand?.logoLight ? '<label class="chk"><input type="checkbox" name="removeLogo"> Remove the logo</label>' : ''}</div>
-      <button class="primary" type="submit">Save</button><span class="note"></span></form>`; $('orgEditor').scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
+      <button class="primary" type="submit" >Save</button><span class="note" data-msg></span>
+      <div class="reset-row"><span class="small">New plan period: set Total photos and Valid until above, then renew. The plan starts today (US Eastern time) and photos used goes back to 0.</span>
+        <button class="ghost sm" type="submit" data-renew>Renew plan</button></div>
+      <div class="reset-row"><span class="small">Delete this customer for good. Only works when it has no users and no reviews.</span>
+        <button class="ghost sm" type="button" data-del-org="${esc(o.orgId)}">Delete customer</button></div></form>`; $('orgEditor').scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
   const b = e.target.closest('[data-user]'); if (!b) return;
   const id = b.dataset.user;
   if (b.dataset.do === 'password') { $('pwEditor').innerHTML = `<h2>New password</h2><form class="card form" id="setPw" data-user="${esc(id)}"><label>Password <input name="password" type="password" autocomplete="new-password" required></label><button class="primary" type="submit">Set password</button><span class="note"></span></form>`; return; }

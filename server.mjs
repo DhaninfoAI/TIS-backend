@@ -23,7 +23,7 @@ const { rulesPack, loadKb, setDocsProvider } = await import('./lib/kb.mjs');
 const { PRICES } = await import('./lib/pricing.mjs');
 const { createStore } = await import('./lib/store.mjs');
 const llm = await import('./lib/llm.mjs');
-const { createAuth, DEFAULT_ORG } = await import('./lib/auth.mjs');
+const { createAuth, DEFAULT_ORG, ADMIN_ORG } = await import('./lib/auth.mjs');
 const { PLATFORMS } = await import('./lib/platforms.mjs');
 const { buildDashboard, buildOrderDetail } = await import('./lib/dashboard.mjs');
 const { PHOTO_PROMPT_V } = await import('./lib/ai-modules.mjs');
@@ -90,7 +90,8 @@ const photoAlerts = createPhotoAlerts({ A, state, save, mailer,
   dashboardUrl: process.env.DASHBOARD_URL || ALERT_DEFAULTS.dashboardUrl, logoUrl: process.env.MAIL_LOGO_URL || ALERT_DEFAULTS.logoUrl });
 const isAdmin = auth => auth?.role === 'admin';
 const orgOf = x => x?.orgId || DEFAULT_ORG;
-const mine = (auth, x) => isAdmin(auth) || orgOf(x) === auth?.orgId;
+const mine = (auth, x) => isAdmin(auth) || orgOf(x) === auth?.orgId;   // may see it (admins: everything)
+const own = (auth, x) => orgOf(x) === auth?.orgId;                      // their own organisation's work: admins' reviews and a customer's never mix
 
 /** Did the AI part of this review run? Derived from the modules, so it also works for reviews made before
  *  `aiFailed` existed. kind: setup | limit | busy | unreachable | other (worst first); detail is for admins only. */
@@ -125,13 +126,13 @@ function forClient(a, auth) {
     out.modules[k] = mod;
   }
   // recommendations the reviewer added from a photo (viewer), kept per order: shown on the Recs tab of every review
-  const added = auth ? userRecsFor(state, a.orderId, r => mine(auth, r)) : [];
+  const added = auth ? userRecsFor(state, a.orderId, r => orgOf(r) === orgOf(a) && mine(auth, r)) : [];
   if (added.length) {
     const snap = state.snapshots[a.orderId]?.snapshot;
     const rm = out.modules.recommendations || { status: 'done', items: [] };
     out.modules.recommendations = { ...rm, items: [...(rm.items || []), ...added.map(r => userRecItem(r, snap))] };
   }
-  if (!isAdmin(auth)) { for (const f of ['usage', 'usageLog', 'models', 'engine', 'pipelineVersion', 'rulesVersion', 'autonomy']) delete out[f]; if (out.summary) { const { score, ...s } = out.summary; out.summary = s; } }
+  if (!isAdmin(auth)) { for (const f of ['usage', 'usageLog', 'models', 'engine', 'pipelineVersion', 'rulesVersion', 'autonomy', 'byAdmin']) delete out[f]; if (out.summary) { const { score, ...s } = out.summary; out.summary = s; } }
   return out;
 }
 setDocsProvider(() => meta().ruleDocs);   // TIS notes from /rules flow into every AI prompt
@@ -159,7 +160,7 @@ const err = (res, code, c, message, retryable = false) => send(res, code, { erro
 const readBody = req => new Promise((ok, bad) => { const ch = []; req.on('data', c => ch.push(c)); req.on('end', () => ok(Buffer.concat(ch))); req.on('error', bad); });
 const json = async req => { const b = await readBody(req); return b.length ? JSON.parse(b.toString('utf8')) : {}; };
 const sha = s => 'sha256:' + createHash('sha256').update(s).digest('hex');
-const latestAnalysis = (oid, auth) => Object.values(state.analyses).filter(a => String(a.orderId) === String(oid) && a.status === 'done' && (!auth || mine(auth, a))).sort((a, b) => (a.finishedAt || '').localeCompare(b.finishedAt || '')).pop();
+const latestAnalysis = (oid, auth) => Object.values(state.analyses).filter(a => String(a.orderId) === String(oid) && a.status === 'done' && (!auth || own(auth, a))).sort((a, b) => (a.finishedAt || '').localeCompare(b.finishedAt || '')).pop();
 
 function parseMultipart(buf, contentType) {
   const bm = contentType.match(/boundary=(?:"([^"]+)"|([^;]+))/) || [];
@@ -184,16 +185,18 @@ function emit(aid, event, data) {
 }
 
 // ---------------------------------------------------------------- analysis runner
-async function runAnalysis(aid, modules) {
+/** byAdmin: who runs it now (an admin may re-run part of a customer's review): their photos are not the customer's. */
+async function runAnalysis(aid, modules, byAdmin = state.analyses[aid].byAdmin) {
   const a = state.analyses[aid];
   const snap = state.snapshots[a.orderId]?.snapshot;
   const ctx = {
     rules: rulesWithVersion(), usage: [], photoDir, budget: llm.budget(),
     results: Object.fromEntries(Object.entries(a.modules || {}).filter(([, m]) => m.status === 'done')),
     getInsight: (oid, id, model) => state.photoInsights[insightKey(oid, id, model)] || null,
-    // orgId + firstAt meter the customer's photo allowance (a re-made result keeps its first date: not charged twice)
+    // orgId + firstAt meter the customer's photo allowance (a re-made result keeps its first date: not charged twice);
+    // byAdmin = an admin's review looked at it first, so it is never charged
     setInsight: (oid, id, model, v) => { const k = insightKey(oid, id, model), prev = state.photoInsights[k];
-      state.photoInsights[k] = { ...v, orderId: String(oid), orgId: prev?.orgId || a.orgId || DEFAULT_ORG, firstAt: prev?.firstAt || v.at || new Date().toISOString() }; save('photoInsights', k); },
+      state.photoInsights[k] = { ...v, orderId: String(oid), orgId: prev?.orgId || (byAdmin ? ADMIN_ORG : orgOf(a)), firstAt: prev?.firstAt || v.at || new Date().toISOString(), ...((prev ? prev.byAdmin : byAdmin) ? { byAdmin: true } : {}) }; save('photoInsights', k); },
   };
   // reuse cached photo insights for downstream modules on re-runs
   const model = llm.MODELS.photo();
@@ -227,7 +230,7 @@ async function runAnalysis(aid, modules) {
   a.usage = llm.summarizeUsage(a.usageLog);
   a.status = 'done'; a.finishedAt = new Date().toISOString();
   save('analyses', aid);
-  if (modules.includes('photoReview')) photoAlerts.check(a.orgId || DEFAULT_ORG);   // photos used: email if fewer than 500 are left (once a month)
+  if (modules.includes('photoReview') && !byAdmin) photoAlerts.check(a.orgId || DEFAULT_ORG);   // photos used: email if fewer than 500 are left (once per plan period)
   emit(aid, 'analysis.completed', { analysisId: aid, summary: a.summary, usage: a.usage });
   for (const { res } of subscribers.get(aid) || []) res.end();
   subscribers.delete(aid);
@@ -239,27 +242,38 @@ function photosToReview(oid, snap) {
   return (snap.photos || []).filter(ph => existsSync(path.join(dir, ph.imageId + '.jpg')) && state.photoInsights[insightKey(oid, ph.imageId, model)]?.v !== PHOTO_PROMPT_V).length;
 }
 
-/** The customer's monthly photo allowance against the photos this order still needs the AI to look at (photos it
- *  already reviewed are reused and free). Admins, and the practice engine (no AI), are not limited. */
+/** The customer's photo allowance (one total for the plan period) against the photos this order still needs the AI to look at (photos it
+ *  already reviewed are reused and free). Admins, and the practice engine (no AI), are not limited.
+ *  ended = the plan's last day has passed: no new reviews at all. */
 function photoAllowance(auth, oid, snap) {
-  if (isAdmin(auth) || !llm.enabled()) return { limited: false };
-  const cap = Number(A.org(auth.orgId)?.licence?.imagesPerMonth || 0); if (!cap) return { limited: false };
-  const used = A.imagesThisMonth(auth.orgId), left = Math.max(0, cap - used), need = snap ? photosToReview(oid, snap) : 0;
-  const now = new Date(), reset = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
-  const al = { limited: true, cap, used, left, need, enough: need <= left, resetsOn: reset.toISOString().slice(0, 10) };
+  if (isAdmin(auth)) return { limited: false };
+  const ended = A.planEnded(A.org(auth.orgId)); if (ended) return { limited: false, ended: true, message: ended.message };
+  if (!llm.enabled()) return { limited: false };
+  const cap = Number(A.org(auth.orgId)?.licence?.photos || 0); if (!cap) return { limited: false };
+  const used = A.photosUsed(auth.orgId), left = Math.max(0, cap - used), need = snap ? photosToReview(oid, snap) : 0;
+  const al = { limited: true, cap, used, left, need, enough: need <= left };
   if (!al.enough) {
-    const n = x => x.toLocaleString('en-US'), on = reset.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
-    al.message = (left === 0 ? `Your plan's ${n(cap)} photos for this month are used up, and this order has ${n(need)} new photo${need === 1 ? '' : 's'} for the AI to review.`
-      : left === cap ? `This order has ${n(need)} new photos for the AI to review, more than the ${n(cap)} photos a month your plan includes.`
-      : `This order has ${n(need)} new photos for the AI to review, but only ${n(left)} of your plan's ${n(cap)} photos are left this month.`)
-      + ` The allowance resets on ${on}. Ask your administrator for more photos. Orders already reviewed can still be re-run.`;
+    const n = x => x.toLocaleString('en-US');
+    al.message = (left === 0 ? `All ${n(cap)} photos in your plan are used, and this order has ${n(need)} new photo${need === 1 ? '' : 's'} for the AI to review.`
+      : left === cap ? `This order has ${n(need)} new photos for the AI to review, more than the ${n(cap)} photos your plan includes.`
+      : `This order has ${n(need)} new photos for the AI to review, but only ${n(left)} of your plan's ${n(cap)} photos are left.`)
+      + ` Ask your administrator for more photos. Orders already reviewed can still be re-run.`;
   }
   return al;
+}
+/** Refuses a review the licence does not cover (plan ended, or not enough photos left). true = refused, answer sent. */
+function refuseReview(req, res, oid, snap, modules) {
+  const al = photoAllowance(req.auth, oid, snap);
+  if (al.ended) { err(res, 403, 'LICENCE_EXPIRED', al.message); return true; }
+  if (modules.includes('photoReview') && al.limited && !al.enough) {
+    send(res, 402, { error: { code: 'IMAGE_LIMIT', message: al.message, retryable: false, details: { need: al.need, left: al.left, cap: al.cap } } }); return true;
+  }
+  return false;
 }
 
 function newAnalysis(orderId, snapshotId, modules, autonomy = 1, auth = null) {
   const aid = 'an_' + randomUUID().slice(0, 8);
-  state.analyses[aid] = { analysisId: aid, orderId, snapshotId, autonomy, status: 'queued', createdAt: new Date().toISOString(), orgId: auth?.orgId || DEFAULT_ORG, userId: auth?.userId || null,
+  state.analyses[aid] = { analysisId: aid, orderId, snapshotId, autonomy, status: 'queued', createdAt: new Date().toISOString(), orgId: auth?.orgId || DEFAULT_ORG, userId: auth?.userId || null, byAdmin: isAdmin(auth),   // byAdmin: its photos are not charged to the customer
     rulesVersion: meta().rules.version, pipelineVersion: PIPELINE_VERSION, engine: llm.enabled() ? 'openai' : 'mock',
     models: llm.enabled() ? { photo: llm.MODELS.photo(), reason: llm.MODELS.reason() } : null, modules: {} };
   save('analyses', aid);
@@ -298,14 +312,16 @@ route('PUT', '/v1/orders/:orderId/snapshot', async (req, res, p) => {
   const contentHash = snap.contentHash || sha(JSON.stringify({ ...snap, capturedAt: undefined }));
   const prev = state.snapshots[p.orderId];
   const snapshotId = prev?.contentHash === contentHash ? prev.snapshotId : 'sn_' + randomUUID().slice(0, 8);
-  if (prev && !mine(req.auth, prev)) return err(res, 403, 'FORBIDDEN', 'This order belongs to another organisation.');
-  state.snapshots[p.orderId] = { snapshotId, contentHash, receivedAt: new Date().toISOString(), snapshot: snap, orgId: req.auth.orgId, userId: req.auth.userId };
+  // an admin opening a customer's order leaves it the customer's; an order only an admin opened goes to the first customer who opens it
+  const free = prev && orgOf(prev) === ADMIN_ORG;
+  if (prev && !free && !mine(req.auth, prev)) return err(res, 403, 'FORBIDDEN', 'This order belongs to another organisation.');
+  state.snapshots[p.orderId] = { snapshotId, contentHash, receivedAt: new Date().toISOString(), snapshot: snap, orgId: prev && isAdmin(req.auth) ? orgOf(prev) : req.auth.orgId, userId: req.auth.userId };
   save('snapshots', p.orderId);
   const have = existsSync(photoDir(p.orderId)) ? new Set(readdirSync(photoDir(p.orderId)).map(f => f.replace('.jpg', ''))) : new Set();
   send(res, 200, { snapshotId, contentHash, unchanged: prev?.contentHash === contentHash, photosNeeded: (snap.photos || []).map(x => x.imageId).filter(id => !have.has(String(id))),
     stats: { forms: snap.forms.length, fields: snap.forms.flatMap(f => f.sections || []).flatMap(s => s.fields || []).length, recommendations: (snap.recommendations || []).length, photos: (snap.photos || []).length } });
 });
-// Before Run: does this order fit in what is left of the month's photos? (the panel warns instead of failing on Run)
+// Before Run: is the plan still valid, and does this order fit in the photos it has left? (the panel warns instead of failing on Run)
 route('GET', '/v1/orders/:orderId/photo-allowance', (req, res, p) => {
   const s = state.snapshots[p.orderId]; if (s && !mine(req.auth, s)) return err(res, 404, 'NOT_FOUND', 'no snapshot');
   send(res, 200, photoAllowance(req.auth, p.orderId, s?.snapshot));
@@ -313,7 +329,7 @@ route('GET', '/v1/orders/:orderId/photo-allowance', (req, res, p) => {
 // Recommendations the reviewer adds from a photo (lib/user-recs.mjs). Kept per order, not per review.
 route('GET', '/v1/orders/:orderId/user-recs', (req, res, p) => {
   const snap = state.snapshots[p.orderId]?.snapshot;
-  send(res, 200, { items: userRecsFor(state, p.orderId, r => mine(req.auth, r)).map(r => userRecItem(r, snap)) });
+  send(res, 200, { items: userRecsFor(state, p.orderId, r => own(req.auth, r)).map(r => userRecItem(r, snap)) });
 });
 route('POST', '/v1/orders/:orderId/user-recs', async (req, res, p) => {
   const s = state.snapshots[p.orderId];
@@ -358,7 +374,7 @@ route('GET', '/v1/orders/:orderId/photos/:imageId', (req, res, p) => {
 }, { open: true });
 route('GET', '/v1/orders/:orderId/photos/:imageId/insight', (req, res, p) => {
   const ins = Object.entries(state.photoInsights).filter(([k]) => k.startsWith(`${p.orderId}:${p.imageId}:`)).map(([, v]) => v)
-    .filter(v => mine(req.auth, v)).map(v => (isAdmin(req.auth) ? v : (({ model, v: ver, orgId, firstAt, ...rest }) => rest)(v)));   // customers: what the AI saw, not which AI
+    .filter(v => mine(req.auth, v) || (v.byAdmin && state.snapshots[p.orderId] && mine(req.auth, state.snapshots[p.orderId]))).map(v => (isAdmin(req.auth) ? v : (({ model, v: ver, orgId, firstAt, byAdmin, ...rest }) => rest)(v)));   // customers: what the AI saw, not which AI
   send(res, 200, { imageId: p.imageId, insights: ins });
 });
 
@@ -371,16 +387,12 @@ route('POST', '/v1/orders/:orderId/analyses', async (req, res, p) => {
   const engine = llm.enabled() ? 'openai' : 'mock';
   if (url.searchParams.get('force') !== 'true') {
     // a review whose AI part failed is never reused: pressing Run again (without Fresh run) tries the AI again
-    const cached = Object.values(state.analyses).find(a => a.snapshotId === s.snapshotId && a.status === 'done' && a.rulesVersion === meta().rules.version && a.engine === engine && !b.modules && mine(req.auth, a) && aiStatusOf(a).ok);
+    const cached = Object.values(state.analyses).find(a => a.snapshotId === s.snapshotId && a.status === 'done' && a.rulesVersion === meta().rules.version && a.engine === engine && !b.modules && own(req.auth, a) && aiStatusOf(a).ok);
     if (cached) return send(res, 200, { analysisId: cached.analysisId, cached: true, status: 'done' });
   }
   const modules = b.modules?.length ? b.modules : MODULE_ORDER;
   const bad = modules.filter(m => !MODULES[m]); if (bad.length) return err(res, 400, 'INVALID_PAYLOAD', 'unknown modules: ' + bad.join(','));
-  if (modules.includes('photoReview')) {   // the plan's photos per month
-    const al = photoAllowance(req.auth, p.orderId, s.snapshot);
-    if (al.limited && !al.enough) return send(res, 402, { error: { code: 'IMAGE_LIMIT', message: al.message, retryable: false,
-      details: { need: al.need, left: al.left, cap: al.cap, resetsOn: al.resetsOn } } });
-  }
+  if (refuseReview(req, res, p.orderId, s.snapshot, modules)) return;
   const a = newAnalysis(Number(p.orderId), s.snapshotId, modules, b.autonomy, req.auth);
   send(res, 202, { analysisId: a.analysisId, status: a.status, modules, events: `/v1/analyses/${a.analysisId}/events`, ...(isAdmin(req.auth) ? { engine } : {}) });
 });
@@ -400,10 +412,11 @@ route('GET', '/v1/analyses/:id/events', (req, res, p) => {
 route('POST', '/v1/orders/:orderId/analyses/:id/rerun', async (req, res, p) => {
   const a = state.analyses[p.id]; if (!a || !mine(req.auth, a)) return err(res, 404, 'NOT_FOUND', 'analysis not found');
   const b = await json(req); const s = state.snapshots[p.orderId];
-  a.snapshotId = s.snapshotId; a.status = 'queued';
   const modules = [...new Set([...(b.modules?.length ? b.modules : ['narrative']), 'qcChecklist'])];
+  if (refuseReview(req, res, p.orderId, s?.snapshot, modules)) return;
+  a.snapshotId = s.snapshotId; a.status = 'queued';
   for (const m of modules) delete a.modules[m];
-  setImmediate(() => runAnalysis(a.analysisId, modules));
+  setImmediate(() => runAnalysis(a.analysisId, modules, isAdmin(req.auth)));
   send(res, 202, { analysisId: a.analysisId, rerunning: modules });
 });
 // --- queue
@@ -538,8 +551,8 @@ route('POST', '/v1/auth/logout', async (req, res) => {
   const b = await json(req); A.logout({ refreshToken: b.refreshToken || cookie(req)[RT_COOKIE] }); setRt(req, res, '', 0); send(res, 200, { ok: true });
 }, { open: true });
 route('GET', '/v1/auth/me', (req, res) => {
-  const a = req.auth; if (a.dev) return send(res, 200, { user: { userId: 'dev', name: 'Developer', role: 'admin' }, org: A.publicOrg(A.org(DEFAULT_ORG)), dev: true });
-  send(res, 200, { user: A.publicUser(state.users[a.userId]), org: A.publicOrg(A.org(a.orgId)) });
+  const a = req.auth; if (a.dev) return send(res, 200, { user: { userId: 'dev', name: 'Developer', role: 'admin' }, org: A.orgFor(A.org(ADMIN_ORG), 'admin'), dev: true });
+  send(res, 200, { user: A.publicUser(state.users[a.userId]), org: A.orgFor(A.org(a.orgId), a.role) });
 });
 
 // --- computers signed in to the extension (each uses a seat). Customers see and sign out their own organisation's;
@@ -562,6 +575,7 @@ route('GET', '/v1/admin/orgs/:id/low-photo-email', (req, res, p) => {
   res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(m.html);
 }, ADMIN);
 route('PATCH', '/v1/admin/orgs/:id', async (req, res, p) => { const r = A.updateOrg(p.id, await json(req)); r.error ? authErr(res, r.error) : send(res, 200, r); }, ADMIN);
+route('DELETE', '/v1/admin/orgs/:id', (req, res, p) => { const r = A.deleteOrg(p.id); r.error ? authErr(res, r.error) : send(res, 200, r); }, ADMIN);   // empty customers only
 route('GET', '/v1/admin/plans', (req, res) => send(res, 200, { plans: A.plans() }), ADMIN);
 route('PUT', '/v1/admin/plans', async (req, res) => { const r = A.setPlans((await json(req)).plans); r.error ? authErr(res, r.error) : send(res, 200, r); }, ADMIN);
 route('GET', '/v1/admin/users', (req, res) => send(res, 200, { users: Object.values(state.users).map(A.publicUser) }), ADMIN);

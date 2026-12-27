@@ -38,7 +38,7 @@ or the developer token while `ALLOW_DEV_TOKEN` is on. Sign-in, licences, admin a
 
 Dashboard: `GET /v1/dashboard` (role decides the content), `GET /v1/dashboard/orders/:orderId` (one order's findings and
 reviewer decisions; admins also AI per step and every run), admin: `/v1/admin/orgs`, `/v1/admin/users`, `/v1/admin/plans`.
-A review is refused with 402 `IMAGE_LIMIT` when the order's photos still to review exceed what is left of the plan's photos this month.
+A review is refused with 402 `IMAGE_LIMIT` when the order's photos still to review exceed what is left of the plan's total, and with 403 `LICENCE_EXPIRED` after the plan's valid-until day.
 Not used by the extension yet: batches, `orders/status` (orders-list badges), rules API (admin-only; used by the dashboard's AI rules tab).
 Admin-only: `/v1/analytics/summary`, cost estimate/compare. For the customer role the server removes AI usage, cost,
 models, engines, fallback reasons and the score from every review response (`forClient` in `server.mjs`); for
@@ -62,7 +62,7 @@ everyone it removes the narrative rewrite and comment findings that older review
 | `EXTENSION_DIR` | Where the extension folder is, for the developer previews only (`/ext/…` harness, `/writer-test`). Default `../extension`; not needed on a hosted server |
 | `SEAT_IDLE_HOURS` | Hours without use before a computer's seat is freed (default 8; 0 = never) |
 | `RESEND_API_KEY` / `MAIL_FROM` | Email through Resend (`lib/mailer.mjs`). No key → no email. From: default `SmartFill <smartfill-support@boost-usa.com>` |
-| `LOW_PHOTO_ALERT` | "Running low on photos" email when fewer than this many photos are left this month (default 500; 0 = off). `lib/photo-alerts.mjs` |
+| `LOW_PHOTO_ALERT` | "Running low on photos" email when fewer than this many photos are left in the plan (default 500; 0 = off). `lib/photo-alerts.mjs` |
 | `ALERT_EMAILS` | Boost team that gets the internal copy, comma-separated (default `paul@boost-usa.com,Joe.Drozda@boost-usa.com`; the first is the customer's contact) |
 | `DASHBOARD_URL` / `MAIL_LOGO_URL` | Link and logo in the emails (defaults: the hosted dashboard; `public/brand/boost-usa-logo.png` served at `/tis/brand/`) |
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD` | First admin, created at start-up when no admin exists (remove the password afterwards) |
@@ -118,7 +118,7 @@ fixtures/               real captures of the 6 Boost AI orders (tests, eval and 
 data/photos/<order>/    photos uploaded by the extension (gitignored); unreviewed orders' folders removed after 24 h
 public/                 dashboard.html, API explorer (index.html), rules editor, harness chrome.* stub, writer test page
 scripts/eval.mjs        evaluation report → reports/ (gitignored, regenerate any time)
-test/                   e2e.mjs (API), auth.mjs (sign-in, licences, roles), ai.mjs (+ fake-openai.mjs), photo-claims.mjs, renames.mjs, user-recs.mjs, rec-library.mjs, unanswered.mjs, truncated.mjs, flags.mjs (reads the extension's snapshot.js),
+test/                   e2e.mjs (API), auth.mjs (sign-in, licences, roles), plan-period.mjs (photo total, valid until, renewal), ai.mjs (+ fake-openai.mjs), photo-claims.mjs, renames.mjs, user-recs.mjs, rec-library.mjs, unanswered.mjs, truncated.mjs, flags.mjs (reads the extension's snapshot.js),
                         fixtures/ (synthetic Seneca order)
 ```
 

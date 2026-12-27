@@ -12,7 +12,7 @@ const PORT = 4097, BASE = `http://localhost:${PORT}`, DEV = { Authorization: 'Be
 const TMP = mkdtempSync(path.join(os.tmpdir(), 'tisqc-auth-'));
 const photos = oid => new URL(`../data/photos/${oid}`, import.meta.url);
 const HAVE_PHOTOS = existsSync(photos(1166305)) && existsSync(photos(1166309));
-for (const oid of [1166305, 1166309]) if (existsSync(photos(oid))) cpSync(photos(oid), path.join(TMP, 'photos', String(oid)), { recursive: true });
+for (const oid of [1166305, 1166309, 1166312]) if (existsSync(photos(oid))) cpSync(photos(oid), path.join(TMP, 'photos', String(oid)), { recursive: true });
 const fake = await startFakeOpenAI(4598);
 const srv = spawn(process.execPath, ['server.mjs'], { cwd: new URL('..', import.meta.url), env: { ...process.env, PORT, MOCK_DELAY_MS: '0', LOG_REQUESTS: '0', SKIP_DOTENV: '1', STORE: 'file', DATA_DIR: TMP, DEV_TOKEN: 'dev-token', JWT_SECRET: 'test-secret-' + Date.now(),
   LLM_PROVIDER: 'openai', OPENAI_API_KEY: 'sk-fake', OPENAI_BASE_URL: 'http://localhost:4598', MODEL_PHOTO: 'gpt-4o', MODEL_REASON: 'gpt-4o', MAX_COST_PER_ANALYSIS: '5' }, stdio: 'pipe' });
@@ -31,19 +31,19 @@ const PW = 'Sample-pass-2026';   // test-only password for throwaway accounts in
 try {
   console.log('accounts');
   await t('plans carry a fixed photo allowance; a customer on a plan gets its photos + seats', async () => {
-    const plans = (await call('GET', '/v1/admin/plans')).body.plans; assert.ok(plans.length >= 3 && plans.every(p => p.imagesPerMonth > 0));
-    const r = await call('POST', '/v1/admin/orgs', { name: 'Plan Check', licence: { plan: 'professional', expiresAt: '2099-01-01' } });
+    const plans = (await call('GET', '/v1/admin/plans')).body.plans; assert.ok(plans.length >= 3 && plans.every(p => p.photos > 0));
+    const r = await call('POST', '/v1/admin/orgs', { name: 'Plan Check', licence: { plan: 'professional', validUntil: '2099-01-01' } });
     const pro = plans.find(p => p.id === 'professional');
-    assert.equal(r.body.org.licence.imagesPerMonth, pro.imagesPerMonth); assert.equal(r.body.org.licence.seats, pro.seats); assert.equal(r.body.org.licence.planName, pro.name);
+    assert.equal(r.body.org.licence.photos, pro.photos); assert.equal(r.body.org.licence.seats, pro.seats); assert.equal(r.body.org.licence.planName, pro.name);
   });
   await t('admin can change the plan catalogue', async () => {
     const plans = (await call('GET', '/v1/admin/plans')).body.plans;
-    const r = await call('PUT', '/v1/admin/plans', { plans: [...plans, { name: 'Tiny', imagesPerMonth: 40, seats: 1, price: '$9' }] });
-    assert.equal(r.status, 200); assert.ok(r.body.plans.some(p => p.id === 'tiny' && p.imagesPerMonth === 40));
+    const r = await call('PUT', '/v1/admin/plans', { plans: [...plans, { name: 'Tiny', photos: 40, seats: 1, price: '$9' }] });
+    assert.equal(r.status, 200); assert.ok(r.body.plans.some(p => p.id === 'tiny' && p.photos === 40));
   });
   await t('admin creates a customer organisation on the 40-photo plan', async () => {
-    const r = await call('POST', '/v1/admin/orgs', { name: 'Acme Inspections', licence: { plan: 'tiny', expiresAt: '2099-01-01' } });
-    assert.equal(r.status, 201); assert.equal(r.body.org.orgId, 'acme-inspections'); assert.equal(r.body.org.licence.seats, 1); assert.equal(r.body.org.licence.imagesPerMonth, 40);
+    const r = await call('POST', '/v1/admin/orgs', { name: 'Acme Inspections', licence: { plan: 'tiny', validUntil: '2099-01-01' } });
+    assert.equal(r.status, 201); assert.equal(r.body.org.orgId, 'acme-inspections'); assert.equal(r.body.org.licence.seats, 1); assert.equal(r.body.org.licence.photos, 40);
   });
   await t('weak password refused', async () => assert.equal((await call('POST', '/v1/admin/users', { email: 'weak@acme.test', password: 'short', orgId: 'acme-inspections' })).status, 400));
   await t('admin creates users', async () => {
@@ -90,7 +90,7 @@ try {
   const ext = (dev, name, email = 'op@seat.test') => call('POST', '/v1/auth/login', { email, password: PW, client: 'extension', deviceId: dev, deviceName: name }, WIN);
   let pcA, opDash;
   await t('one login fills one seat per computer (2-seat licence)', async () => {
-    await call('POST', '/v1/admin/orgs', { name: 'Seat Co', licence: { seats: 2, expiresAt: '2099-01-01' } });
+    await call('POST', '/v1/admin/orgs', { name: 'Seat Co', licence: { seats: 2, validUntil: '2099-01-01' } });
     assert.equal((await call('POST', '/v1/admin/users', { email: 'op@seat.test', password: PW, orgId: 'seat-co', name: 'Operator' })).status, 201);
     pcA = (await ext('dev-a', 'QC desk 1')).body; assert.ok(pcA.accessToken);
     assert.equal((await ext('dev-b', 'QC desk 2')).status, 200);
@@ -159,16 +159,16 @@ try {
     assert.equal((await call('GET', '/v1/admin/users', null, A)).status, 403);
   });
   if (HAVE_PHOTOS) {
-    await t('the 38 photos of 1166305 used 38 of the 40', async () => assert.equal((await call('GET', '/v1/auth/me', null, A)).body.org.usage.imagesThisMonth, 38));
+    await t('the 38 photos of 1166305 used 38 of the 40', async () => assert.equal((await call('GET', '/v1/auth/me', null, A)).body.org.usage.photosUsed, 38));
     await t('re-running 1166305 reuses the photo results: allowed and not counted again', async () => {
       const r = await call('POST', '/v1/orders/1166305/analyses?force=true', {}, A); assert.equal(r.status, 202); await waitDone(r.body.analysisId);
-      assert.equal((await call('GET', '/v1/auth/me', null, A)).body.org.usage.imagesThisMonth, 38);
+      assert.equal((await call('GET', '/v1/auth/me', null, A)).body.org.usage.photosUsed, 38);
     });
     await t('before Run, the panel can see that the order does not fit (49 new photos, 2 left)', async () => {
       assert.equal((await call('PUT', '/v1/orders/1166309/snapshot', snap2, A)).status, 200);
       const al = (await call('GET', '/v1/orders/1166309/photo-allowance', null, A)).body;
       assert.deepEqual([al.limited, al.need, al.left, al.cap, al.enough], [true, 49, 2, 40, false]);
-      assert.match(al.message, /49 new photos for the AI to review, but only 2 of your plan's 40 photos are left this month\. The allowance resets on \w{3} \d+\. Ask your administrator/);
+      assert.match(al.message, /49 new photos for the AI to review, but only 2 of your plan's 40 photos are left\. Ask your administrator/);
       const again = (await call('GET', '/v1/orders/1166305/photo-allowance', null, A)).body;   // already reviewed: free
       assert.deepEqual([again.need, again.enough], [0, true]);
       assert.equal((await call('GET', '/v1/orders/1166309/photo-allowance')).body.limited, false);   // admins are not limited
@@ -179,9 +179,9 @@ try {
       assert.deepEqual([r.body.error.details.need, r.body.error.details.left, r.body.error.details.cap], [49, 2, 40]);
     });
     await t('admin raises the allowance → the same order can be reviewed', async () => {
-      await call('PATCH', '/v1/admin/orgs/acme-inspections', { licence: { imagesPerMonth: 200 } });
+      await call('PATCH', '/v1/admin/orgs/acme-inspections', { licence: { photos: 200 } });
       const r = await call('POST', '/v1/orders/1166309/analyses', {}, A); assert.equal(r.status, 202); await waitDone(r.body.analysisId);
-      assert.equal((await call('GET', '/v1/auth/me', null, A)).body.org.usage.imagesThisMonth, 87);
+      assert.equal((await call('GET', '/v1/auth/me', null, A)).body.org.usage.photosUsed, 87);
     });
     await t('customers see what the AI saw in a photo, not which AI', async () => {
       const r = (await call('GET', '/v1/orders/1166305/photos/18441046/insight', null, A)).body.insights[0];
@@ -191,7 +191,7 @@ try {
   await t('customer dashboard: their figures + licence, nothing technical', async () => {
     const d = (await call('GET', '/v1/dashboard', null, A)).body, s = JSON.stringify(d);
     assert.equal(d.view, 'customer'); assert.equal(d.licence.organisation, 'Acme Inspections'); assert.equal(d.licence.plan, 'Tiny');
-    if (HAVE_PHOTOS) { assert.equal(d.totals.ordersReviewed, 2); assert.equal(d.licence.imagesThisMonth, 87); assert.equal(d.totals.photosReviewed, 87); }
+    if (HAVE_PHOTOS) { assert.equal(d.totals.ordersReviewed, 2); assert.equal(d.licence.photosUsed, 87); assert.equal(d.totals.photosReviewed, 87); }
     assert.ok(!d.ai && !d.orgs && !d.users); assert.ok(!/cost|tokens|gpt-|engine/i.test(s));
   });
   await t('admin dashboard: AI usage + every organisation + users', async () => {
@@ -199,17 +199,84 @@ try {
     assert.equal(d.view, 'admin'); assert.ok(d.ai && 'cost' in d.ai && 'tokens' in d.ai); assert.ok(d.orgs.some(o => o.orgId === 'acme-inspections')); assert.ok(d.users.length >= 3);
     assert.ok(d.orders.every(o => 'cost' in o && 'orgId' in o));
   });
+  await t('an admin review never uses the customer\'s photos; the customer then re-runs it for free', async () => {
+    assert.equal((await call('POST', '/v1/admin/users', { email: 'tia@tis.test', password: PW, orgId: 'tis' })).status, 201);
+    const signIn = async email => (await call('POST', '/v1/auth/login', { email, password: PW }, {})).body;
+    const boss = await signIn('boss@vendor.test'), tia = await signIn('tia@tis.test'), B = bearer(boss.accessToken), T = bearer(tia.accessToken);
+    for (const o of [boss.org, (await call('GET', '/v1/auth/me', null, B)).body.org]) assert.ok(o.name && o.platform && !('licence' in o) && !('usage' in o));   // no photo count for admins
+    assert.ok(tia.org.licence.photos > 0);
+    const run = async H => { const r = await call('POST', '/v1/orders/1166312/analyses?force=true', {}, H); assert.equal(r.status, 202);
+      for (let i = 0; i < 100 && (await call('GET', `/v1/analyses/${r.body.analysisId}`, null, B)).body.status !== 'done'; i++) await new Promise(x => setTimeout(x, 100)); return r.body.analysisId; };
+    const snap3 = JSON.parse(readFileSync(new URL('../fixtures/boost-1166312.json', import.meta.url))), open = H => call('PUT', '/v1/orders/1166312/snapshot', snap3, H);
+    assert.equal((await open(B)).status, 200);
+    assert.equal((await call('GET', '/v1/orders/1166312/snapshot', null, T)).status, 404);   // only an admin opened it so far
+    assert.equal((await open(T)).status, 200);                                               // the customer opens it: theirs from now on
+    if (existsSync(photos(1166312))) assert.ok((await call('GET', '/v1/orders/1166312/photo-allowance', null, T)).body.need > 0);
+    await run(B); const used = async () => (await call('GET', '/v1/auth/me', null, T)).body.org.usage;
+    assert.equal((await call('GET', '/v1/orders/1166312/photo-allowance', null, T)).body.need, 0);   // the admin's review did look at them
+    assert.deepEqual([(await used()).photosUsed, (await used()).ordersInPlan], [0, 0]);
+    assert.equal((await call('GET', '/v1/orders/1166312/analyses/latest', null, T)).status, 404);   // the admin's review is not the customer's
+    assert.equal((await call('GET', '/v1/dashboard', null, T)).body.totals.ordersReviewed, 0);
+    if (existsSync(photos(1166312))) { const img = snap3.photos.find(p => existsSync(path.join(TMP, 'photos', '1166312', p.imageId + '.jpg'))).imageId;
+      const seen = (await call('GET', `/v1/orders/1166312/photos/${img}/insight`, null, T)).body.insights; assert.equal(seen.length, 1); assert.ok(!('byAdmin' in seen[0])); }
+    const id = await run(T); assert.deepEqual([(await used()).photosUsed, (await used()).ordersInPlan], [0, 1]);
+    assert.ok(!('byAdmin' in (await call('GET', `/v1/analyses/${id}`, null, T)).body));
+  });
+  await t('admins are apart from every customer: own organisation, own reviews; the customer\'s order, review and figures stay as they were', async () => {
+    const boss = (await call('POST', '/v1/auth/login', { email: 'boss@vendor.test', password: PW }, {})).body, B = bearer(boss.accessToken);
+    assert.equal(boss.user.orgId, 'boost'); assert.equal(boss.org.name, 'Boost'); assert.equal(boss.org.brand.logoLight, null);
+    const figures = async () => { const d = (await call('GET', '/v1/dashboard', null, A)).body; return JSON.stringify([d.totals, d.licence.photosUsed, d.licence.ordersInPlan, d.orders, d.team]); };
+    const latest = async H => (await call('GET', '/v1/orders/1166305/analyses/latest', null, H)).body.analysisId;
+    const before = await figures(), hers = await latest(A);
+    assert.equal(await latest(B), undefined);   // the admin's panel does not open the customer's review
+    assert.equal((await call('PUT', '/v1/orders/1166305/snapshot', snap, B)).status, 200);
+    const r = await call('POST', '/v1/orders/1166305/analyses?force=true', {}, B); assert.equal(r.status, 202);
+    for (let i = 0; i < 100 && (await call('GET', `/v1/analyses/${r.body.analysisId}`, null, B)).body.status !== 'done'; i++) await new Promise(x => setTimeout(x, 100));
+    await call('POST', '/v1/feedback', { orderId: 1166305, analysisId: hers, items: [{ itemId: 'x', decision: 'applied' }] }, B);
+    assert.equal(await figures(), before); assert.equal(await latest(A), hers); assert.equal(await latest(B), r.body.analysisId);
+    assert.equal((await call('GET', `/v1/analyses/${r.body.analysisId}`, null, A)).status, 404);
+    assert.equal((await call('GET', '/v1/orders/1166305/snapshot', null, A)).status, 200);   // still hers after the admin opened it
+    assert.deepEqual((await call('GET', '/v1/dashboard?org=boost', null, B)).body.orders.map(o => String(o.orderId)).sort(), ['1166305', '1166312']);
+    assert.equal((await call('POST', '/v1/admin/users', { email: 'c@boost.test', password: PW, orgId: 'boost' })).status, 400);   // no customer login in Boost
+  });
   await t('another organisation cannot open this order', async () => {
-    await call('POST', '/v1/admin/orgs', { name: 'Other Co', licence: { seats: 2, expiresAt: '2099-01-01' } });
+    await call('POST', '/v1/admin/orgs', { name: 'Other Co', licence: { seats: 2, validUntil: '2099-01-01' } });
     await call('POST', '/v1/admin/users', { email: 'oz@other.test', password: PW, orgId: 'other-co' });
     const oz = bearer((await call('POST', '/v1/auth/login', { email: 'oz@other.test', password: PW }, {})).body.accessToken);
     assert.equal((await call('GET', `/v1/analyses/${aid}`, null, oz)).status, 404);
     assert.equal((await call('GET', '/v1/orders/1166305/analyses/latest', null, oz)).status, 404);
     assert.equal((await call('PUT', '/v1/orders/1166305/snapshot', snap, oz)).status, 403);
   });
-  await t('expired licence → existing tokens and new sign-ins refused (403 LICENCE_EXPIRED)', async () => {
-    await call('PATCH', '/v1/admin/orgs/acme-inspections', { licence: { expiresAt: '2020-01-01' } });
-    assert.equal((await call('GET', '/v1/auth/me', null, A)).body.error.code, 'LICENCE_EXPIRED');
+  await t('after the last day: Run and re-run refused (403 LICENCE_EXPIRED); sign-in, dashboard and past reviews still work', async () => {
+    const p = await call('PATCH', '/v1/admin/orgs/acme-inspections', { licence: { validUntil: '2020-01-01' } }); assert.equal(p.body.org.licence.ended, true);
+    for (const path of ['/v1/orders/1166305/analyses?force=true', `/v1/orders/1166305/analyses/${aid}/rerun`]) {
+      const r = await call('POST', path, {}, A); assert.equal(r.status, 403, path); assert.equal(r.body.error.code, 'LICENCE_EXPIRED');
+      assert.match(r.body.error.message, /^Your plan ended on Jan 1, 2020\. Contact your administrator to renew it\./);
+    }
+    const al = (await call('GET', '/v1/orders/1166305/photo-allowance', null, A)).body; assert.equal(al.ended, true); assert.equal(al.limited, false);
+    assert.equal((await call('GET', '/v1/auth/me', null, A)).body.org.licence.ended, true);
+    assert.equal((await call('GET', `/v1/analyses/${aid}`, null, A)).body.status, 'done');
+    assert.equal((await call('GET', '/v1/dashboard', null, A)).body.licence.ended, true);
+    assert.equal((await call('POST', '/v1/auth/login', { email: 'amy@acme.test', password: PW, client: 'dashboard' }, {})).status, 200);
+  });
+  await t('renewing with a new date starts from 0 photos used and reviews run again', async () => {
+    assert.equal((await call('PATCH', '/v1/admin/orgs/acme-inspections', { renew: true, licence: {} })).status, 400);   // still the old date
+    const r = await call('PATCH', '/v1/admin/orgs/acme-inspections', { renew: true, licence: { photos: 300, validUntil: '2099-01-01' } });
+    assert.equal(r.status, 200); assert.equal(r.body.org.usage.photosUsed, 0); assert.equal(r.body.org.licence.photos, 300); assert.equal(r.body.org.licence.ended, false);
+    const run = await call('POST', '/v1/orders/1166305/analyses?force=true', {}, A); assert.equal(run.status, 202); await waitDone(run.body.analysisId);
+    assert.equal((await call('GET', '/v1/auth/me', null, A)).body.org.usage.photosUsed, 0);   // photos reviewed before stay free
+  });
+  await t('delete a customer: only an empty one, only by an admin', async () => {
+    const del = (id, H = DEV) => call('DELETE', '/v1/admin/orgs/' + id, null, H);
+    await call('POST', '/v1/admin/orgs', { name: 'Empty Co', licence: { plan: 'starter' } });
+    assert.equal((await del('empty-co', A)).status, 403);
+    for (const [id, why] of [['acme-inspections', /has 2 users/], ['tis', /can't be deleted/]]) { const r = await del(id); assert.equal(r.status, 409, id); assert.match(r.body.error.message, why); }
+    assert.equal((await del('empty-co')).status, 200); assert.equal((await del('empty-co')).status, 404);
+    const ids = (await call('GET', '/v1/admin/orgs')).body.orgs.map(o => o.orgId); assert.ok(!ids.includes('empty-co') && ids.includes('acme-inspections') && ids.includes('tis'));
+  });
+  await t('suspended customer → everything refused (403 ORG_SUSPENDED)', async () => {
+    await call('PATCH', '/v1/admin/orgs/acme-inspections', { status: 'suspended' });
+    assert.equal((await call('GET', '/v1/auth/me', null, A)).body.error.code, 'ORG_SUSPENDED');
     assert.equal((await call('POST', '/v1/auth/login', { email: 'amy@acme.test', password: PW }, {})).status, 403);
   });
   await t('disabled user is signed out everywhere', async () => {
